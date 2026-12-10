@@ -32,6 +32,12 @@ data class DouyinMeta(
     @SerialName("raw_url") val rawUrl: String = "",
     val title: String = "无标题作品",
     val author: String = "未知作者",
+    @SerialName("author_avatar") val authorAvatar: String = "",
+    @SerialName("publish_time") val publishTime: String = "",
+    @SerialName("digg_count") val diggCount: Long = 0L,
+    @SerialName("comment_count") val commentCount: Long = 0L,
+    @SerialName("collect_count") val collectCount: Long = 0L,
+    @SerialName("share_count") val shareCount: Long = 0L,
     @SerialName("cover_url") val coverUrl: String = "",
     @SerialName("media_type") val mediaType: String = "video", // "video" | "gallery"
     @SerialName("play_url") val playUrl: String = "",

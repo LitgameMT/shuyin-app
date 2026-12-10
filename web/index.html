@@ -706,9 +706,15 @@
   <div class="modal-backdrop" id="playerModal" onclick="if(event.target===this) closePlayer()">
     <div class="player-modal">
       <div class="player-top">
-        <div style="min-width:0">
-          <div id="playerAuthor" style="font-size:14px;font-weight:600"></div>
-          <div id="playerTitle" style="font-size:12px;opacity:0.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          <img id="playerAvatar" referrerpolicy="no-referrer" style="width:36px;height:36px;border-radius:50%;object-fit:cover;display:none;flex-shrink:0" />
+          <div style="min-width:0">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span id="playerAuthor" style="font-size:14px;font-weight:600"></span>
+              <span id="playerPubTime" style="font-size:11px;opacity:0.65"></span>
+            </div>
+            <div id="playerTitle" style="font-size:12px;opacity:0.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:560px"></div>
+          </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center">
           <button class="speed-btn" id="commentsBtn" onclick="toggleComments()">评论</button>
@@ -1287,14 +1293,36 @@
       }
     }
 
+    function formatCount(n) {
+      const num = Number(n || 0);
+      if (num <= 0) return "-";
+      return num >= 10000 ? (num / 10000).toFixed(1) + "万" : String(num);
+    }
+
     function renderPlayer() {
       const m = state.playerMeta;
       if (!m) return;
+      const avatarEl = document.getElementById("playerAvatar");
+      if (m.author_avatar) {
+        avatarEl.src = m.author_avatar;
+        avatarEl.style.display = "block";
+      } else {
+        avatarEl.style.display = "none";
+      }
       document.getElementById("playerAuthor").textContent = `@${m.author || "未知作者"}`;
+      document.getElementById("playerPubTime").textContent = m.publish_time ? String(m.publish_time).slice(0, 10) : "";
       document.getElementById("playerTitle").textContent = m.title || "无标题作品";
+      document.getElementById("playerTitle").title = m.title || "";
+      document.getElementById("commentsBtn").textContent = m.comment_count > 0 ? `评论 ${formatCount(m.comment_count)}` : "评论";
       const stage = document.getElementById("playerStage");
       const bottom = document.getElementById("playerBottom");
       const isGallery = m.media_type === "gallery" && Array.isArray(m.images) && m.images.length > 0;
+      const statsHtml = `<div style="display:flex;gap:14px;opacity:0.82;font-size:12px;flex-shrink:0">
+        <span>👍 ${formatCount(m.digg_count)}</span>
+        <span>💬 ${formatCount(m.comment_count)}</span>
+        <span>⭐ ${formatCount(m.collect_count)}</span>
+        <span>↗ ${formatCount(m.share_count)}</span>
+      </div>`;
 
       if (isGallery) {
         document.getElementById("speedBtn").style.display = "none";
@@ -1305,7 +1333,8 @@
         `;
         bottom.innerHTML = `
           <div>图集 ${state.galleryIndex + 1} / ${m.images.length}</div>
-          ${m.music_url ? `<audio src="${escapeHtml(m.music_url)}" controls autoplay loop style="height:30px"></audio>` : `<div>无背景音乐</div>`}
+          ${statsHtml}
+          ${m.music_url ? `<audio src="${escapeHtml(m.music_url)}" controls autoplay loop style="height:30px"></audio>` : ""}
         `;
       } else {
         document.getElementById("speedBtn").style.display = "inline-block";
@@ -1319,7 +1348,7 @@
             await refreshCurrentPlayerUrl();
           }
         };
-        bottom.innerHTML = `<div>提示：支持进度条拖拽、倍速切换与右下角全屏；若卡顿可点右上角「刷新直链」</div>`;
+        bottom.innerHTML = `${statsHtml}<div style="opacity:0.7;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.title || "")}</div>`;
       }
     }
 

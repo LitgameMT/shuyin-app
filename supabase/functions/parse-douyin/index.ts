@@ -440,11 +440,20 @@ async function buildLegacyFormatData(detail, fallbackVideoId) {
 
     const createTime = normalizeCreateTime(detail?.create_time ?? detail?.createTime);
 
+    const statsObj = isObject(detail?.statistics) ? detail.statistics : {};
+    const stats = {
+        digg_count: Number(statsObj.digg_count || 0),
+        comment_count: Number(statsObj.comment_count || 0),
+        collect_count: Number(statsObj.collect_count || 0),
+        share_count: Number(statsObj.share_count || 0),
+    };
+
     const result = {
         type: "unknown",
         title,
         desc: title,
         author,
+        statistics: stats,
         cover: "",
         url: null,
         quality: "",
@@ -1094,11 +1103,18 @@ Deno.serve(async (req) => {
 
     const resolvedAwemeId = await resolveAwemeIdQuick(awemeIdInput || targetUrl);
 
+    const st = d.statistics || {};
     const result = {
       aweme_id: resolvedAwemeId,
       raw_url: targetUrl,
       title: String(d.title || d.desc || "无标题作品").trim(),
       author: String((d.author && d.author.name) || "未知作者").trim(),
+      author_avatar: String((d.author && d.author.avatar) || ""),
+      publish_time: String(d.publish_time || ""),
+      digg_count: Number(st.digg_count || 0),
+      comment_count: Number(st.comment_count || 0),
+      collect_count: Number(st.collect_count || 0),
+      share_count: Number(st.share_count || 0),
       cover_url: String(d.cover || (d.images && d.images[0]) || ""),
       media_type: isGallery ? "gallery" : "video",
       play_url: isGallery ? "" : primaryPlay,
