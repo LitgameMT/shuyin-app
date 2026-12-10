@@ -87,9 +87,15 @@ data class ChatMessage(
     }
 }
 
+data class PlayerEntry(
+    val meta: DouyinMeta,
+    val replyMeta: ReplyMeta? = null
+)
+
 data class PlayerPlaylist(
-    val items: List<DouyinMeta>,
-    val initialIndex: Int = 0
+    val entries: List<PlayerEntry>,
+    val initialIndex: Int = 0,
+    val roomId: String? = null
 )
 
 @Serializable
@@ -119,14 +125,22 @@ data class DouyinCommentsResponse(
 
 object DouyinLinkDetector {
     private val regex = Regex(
-        """https?://[^\s"'<>]+(?:douyin\.com|iesdouyin\.com)[^\s"'<>]*""",
+        """https?://[^\s"'<>]+(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*""",
         RegexOption.IGNORE_CASE
     )
+    private val bvRegex = Regex("""\bBV[0-9A-Za-z]{10}\b""")
 
     fun extractUrl(text: String?): String? {
         if (text.isNullOrBlank()) return null
-        val match = regex.find(text) ?: return null
-        return match.value.trimEnd('，', '。', '！', '？', '、', '）', '】', '》', ')', ']')
+        val match = regex.find(text)
+        if (match != null) {
+            return match.value.trimEnd('，', '。', '！', '？', '、', '）', '】', '》', ')', ']')
+        }
+        val bv = bvRegex.find(text)
+        if (bv != null) {
+            return "https://www.bilibili.com/video/${bv.value}"
+        }
+        return null
     }
 
     fun containsDouyinLink(text: String?): Boolean = extractUrl(text) != null

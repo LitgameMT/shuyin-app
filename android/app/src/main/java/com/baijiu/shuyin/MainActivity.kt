@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.baijiu.shuyin.data.DouyinLinkDetector
 import com.baijiu.shuyin.data.DouyinMeta
 import com.baijiu.shuyin.data.LocalPrefs
+import com.baijiu.shuyin.data.PlayerEntry
 import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.Room
 import com.baijiu.shuyin.data.SupabaseRepository
@@ -167,7 +168,9 @@ private fun ShuyinRoot(
                 clipboardDouyinUrl = clipboardDouyinUrl,
                 onRoomsChanged = { rooms = prefs.getSavedRooms() },
                 onOpenRoom = { activeRoom = it },
-                onOpenPlayer = { meta -> activePlaylist = PlayerPlaylist(listOf(meta), 0) },
+                onOpenPlayer = { meta ->
+                    activePlaylist = PlayerPlaylist(listOf(PlayerEntry(meta)), 0, roomId = null)
+                },
                 onShareClipboardUrl = { onRequestShareUrl(it) },
                 onDismissClipboard = onDismissClipboard
             )
@@ -274,7 +277,7 @@ private fun ShuyinRoot(
                                     .onSuccess { meta ->
                                         onDismissClipboard(incomingShareUrl)
                                         onClearIncomingShare()
-                                        activePlaylist = PlayerPlaylist(listOf(meta), 0)
+                                        activePlaylist = PlayerPlaylist(listOf(PlayerEntry(meta)), 0, roomId = null)
                                     }
                                     .onFailure {
                                         onToast(it.message ?: "解析失败")

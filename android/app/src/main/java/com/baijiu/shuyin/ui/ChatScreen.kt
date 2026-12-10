@@ -83,6 +83,7 @@ import coil.request.ImageRequest
 import com.baijiu.shuyin.data.ChatMessage
 import com.baijiu.shuyin.data.DouyinLinkDetector
 import com.baijiu.shuyin.data.DouyinMeta
+import com.baijiu.shuyin.data.PlayerEntry
 import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.ReplyMeta
 import com.baijiu.shuyin.data.Room
@@ -138,10 +139,10 @@ fun ChatScreen(
 
     fun openVideoFromMessage(clickedMsg: ChatMessage) {
         val videoMsgs = messages.filter { it.msgType == "douyin" && it.douyinMeta != null }
-        val items = videoMsgs.mapNotNull { it.douyinMeta }
-        if (items.isEmpty()) return
+        val entries = videoMsgs.map { PlayerEntry(meta = it.douyinMeta!!, replyMeta = it.toReplyMeta()) }
+        if (entries.isEmpty()) return
         val idx = videoMsgs.indexOfFirst { it.id == clickedMsg.id }.coerceAtLeast(0)
-        onOpenPlaylist(PlayerPlaylist(items = items, initialIndex = idx))
+        onOpenPlaylist(PlayerPlaylist(entries = entries, initialIndex = idx, roomId = room.id))
     }
 
     fun copyToClipboard(label: String, text: String) {
@@ -307,7 +308,7 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "已识别抖音链接，发送后将自动解析为高清封面卡片",
+                        text = "已识别抖音 / B站链接，发送后将自动解析为高清封面卡片",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -345,7 +346,7 @@ fun ChatScreen(
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = { inputText = it },
-                        placeholder = { Text("说点什么，或粘贴抖音链接...", fontSize = 14.sp) },
+                        placeholder = { Text("说点什么，或粘贴抖音 / B站链接...", fontSize = 14.sp) },
                         maxLines = 4,
                         shape = RoundedCornerShape(22.dp),
                         modifier = Modifier.weight(1f)

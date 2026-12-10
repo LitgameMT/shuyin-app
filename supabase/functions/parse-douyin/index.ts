@@ -985,9 +985,124 @@ const SHUYIN_CORS = {
 const SHUYIN_PLAY_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
 
+const SHUYIN_BILI_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
 function extractShareUrl(input) {
-  const m = String(input || "").match(/https?:\/\/[^\s"'<>]+(?:douyin\.com|iesdouyin\.com)[^\s"'<>]*/i);
+  const m = String(input || "").match(
+    /https?:\/\/[^\s"'<>]+(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*/i
+  );
   return m ? m[0].replace(/[，。！？、）】》)\]]+$/, "") : "";
+}
+
+function isBilibiliInput(urlOrId) {
+  const s = String(urlOrId || "");
+  return /(?:bilibili\.com|b23\.tv|\bBV[0-9A-Za-z]{10}\b)/i.test(s);
+}
+
+async function resolveBvid(urlOrId) {
+  const s = String(urlOrId || "");
+  const direct = s.match(/\b(BV[0-9A-Za-z]{10})\b/);
+  if (direct) return direct[1];
+  const url = extractShareUrl(s);
+  if (!url) return "";
+  let cur = url;
+  for (let i = 0; i < 4; i++) {
+    const resp = await fetch(cur, {
+      method: "GET",
+      redirect: "manual",
+      headers: { "User-Agent": SHUYIN_BILI_UA },
+    });
+    const loc = resp.headers.get("location");
+    if (!loc) break;
+    const next = loc.startsWith("http") ? loc : new URL(loc, cur).toString();
+    const m = next.match(/\b(BV[0-9A-Za-z]{10})\b/);
+    if (m) return m[1];
+    cur = next;
+  }
+  return "";
+}
+
+async function parseBilibiliVideo(urlOrId) {
+  const bvid = await resolveBvid(urlOrId);
+  if (!bvid) throw new Error("未能从链接中识别到 B 站 BV 号");
+
+  const viewResp = await fetch(`https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`, {
+    headers: { "User-Agent": SHUYIN_BILI_UA, "Referer": "https://www.bilibili.com/" },
+  });
+  const viewJson = await viewResp.json().catch(() => null);
+  if (!viewJson || viewJson.code !== 0 || !viewJson.data) {
+    throw new Error((viewJson && viewJson.message) || "获取 B 站视频信息失败");
+  }
+  const d = viewJson.data;
+  const cid = d.cid;
+
+  const playResp = await fetch(
+    `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(bvid)}&cid=${cid}&qn=64&fnval=1&platform=html5&high_quality=1`,
+    { headers: { "User-Agent": SHUYIN_BILI_UA, "Referer": "https://www.bilibili.com/" } }
+  );
+  const playJson = await playResp.json().catch(() => null);
+  const durl = playJson?.data?.durl?.[0];
+  const playUrl = String(durl?.url || "");
+  const backups = Array.isArray(durl?.backup_url) ? durl.backup_url.filter(Boolean) : [];
+  if (!playUrl) throw new Error("未能获取 B 站播放直链");
+
+  const pubDate = d.pubdate ? new Date(Number(d.pubdate) * 1000).toISOString().slice(0, 10) : "";
+  const fullDesc = d.desc && String(d.desc).trim() && String(d.desc).trim() !== "-"
+    ? `${d.title}\n${String(d.desc).trim()}`
+    : String(d.title || "B站视频");
+
+  return {
+    aweme_id: bvid,
+    raw_url: extractShareUrl(urlOrId) || `https://www.bilibili.com/video/${bvid}`,
+    title: fullDesc.trim(),
+    author: String(d.owner?.name || "UP主"),
+    author_avatar: toHttps(String(d.owner?.face || "")) || "",
+    publish_time: pubDate,
+    digg_count: Number(d.stat?.like || 0),
+    comment_count: Number(d.stat?.reply || 0),
+    collect_count: Number(d.stat?.favorite || 0),
+    share_count: Number(d.stat?.share || 0),
+    cover_url: toHttps(String(d.pic || "")) || "",
+    media_type: "video",
+    play_url: playUrl,
+    backup_play_urls: [playUrl, ...backups],
+    images: [],
+    music_url: "",
+    duration_ms: Number(d.duration || 0) * 1000,
+    play_headers: {
+      "User-Agent": SHUYIN_BILI_UA,
+      "Referer": "https://www.bilibili.com/",
+    },
+    parsed_at: new Date().toISOString(),
+  };
+}
+
+async function fetchBilibiliComments(urlOrId) {
+  const bvid = await resolveBvid(urlOrId);
+  if (!bvid) throw new Error("无法识别 B 站视频 BV 号");
+  const viewResp = await fetch(`https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`, {
+    headers: { "User-Agent": SHUYIN_BILI_UA, "Referer": "https://www.bilibili.com/" },
+  });
+  const viewJson = await viewResp.json().catch(() => null);
+  const aid = viewJson?.data?.aid;
+  if (!aid) throw new Error("获取 B 站稿件 ID 失败");
+
+  const cResp = await fetch(`https://api.bilibili.com/x/v2/reply?type=1&oid=${aid}&sort=2&ps=20`, {
+    headers: { "User-Agent": SHUYIN_BILI_UA, "Referer": "https://www.bilibili.com/" },
+  });
+  const cJson = await cResp.json().catch(() => ({}));
+  const replies = Array.isArray(cJson?.data?.replies) ? cJson.data.replies : [];
+  return replies.map((r) => ({
+    cid: String(r.rpid_str || r.rpid || ""),
+    text: String(r.content?.message || ""),
+    nickname: String(r.member?.uname || "B站用户"),
+    avatar: toHttps(String(r.member?.avatar || "")) || "",
+    digg_count: Number(r.like || 0),
+    ip_label: String(r.reply_control?.location || "").replace(/^IP属地：/, ""),
+    reply_total: Number(r.rcount || 0),
+    create_time: Number(r.ctime || 0),
+  }));
 }
 
 async function resolveAwemeIdQuick(urlOrId) {
@@ -1059,6 +1174,13 @@ Deno.serve(async (req) => {
     }
 
     if (action === "comments") {
+      if (isBilibiliInput(awemeIdInput || urlInput)) {
+        const comments = await fetchBilibiliComments(awemeIdInput || urlInput);
+        return new Response(
+          JSON.stringify({ ok: true, aweme_id: awemeIdInput, comments }),
+          { status: 200, headers: SHUYIN_CORS }
+        );
+      }
       const aid = await resolveAwemeIdQuick(awemeIdInput || urlInput);
       if (!aid) {
         return new Response(
@@ -1073,13 +1195,21 @@ Deno.serve(async (req) => {
       );
     }
 
+    if (isBilibiliInput(urlInput || awemeIdInput)) {
+      const biliResult = await parseBilibiliVideo(urlInput || awemeIdInput);
+      return new Response(JSON.stringify({ ok: true, data: biliResult }), {
+        status: 200,
+        headers: SHUYIN_CORS,
+      });
+    }
+
     let targetUrl = extractShareUrl(urlInput);
     if (!targetUrl && awemeIdInput) {
       targetUrl = "https://www.douyin.com/video/" + awemeIdInput;
     }
     if (!targetUrl) {
       return new Response(
-        JSON.stringify({ ok: false, error: "未在输入文本中识别到抖音链接" }),
+        JSON.stringify({ ok: false, error: "未在输入文本中识别到抖音或 B 站链接" }),
         { status: 400, headers: SHUYIN_CORS }
       );
     }

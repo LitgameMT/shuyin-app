@@ -623,12 +623,12 @@
       <span id="replyBarText"></span>
       <button class="icon-btn" style="padding:2px 6px" onclick="clearReply()">取消</button>
     </div>
-    <div class="douyin-hint" id="douyinHint">已识别抖音链接，按 Enter 发送将自动解析为高清封面预览卡片</div>
+    <div class="douyin-hint" id="douyinHint">已识别抖音 / B站链接，按 Enter 发送将自动解析为高清封面预览卡片</div>
 
     <div class="composer" id="composer" style="display:none">
       <input type="file" id="imageFileInput" accept="image/*" style="display:none" onchange="handleFilePicked(event)" />
       <button class="btn-outline" onclick="document.getElementById('imageFileInput').click()" title="发送图片">图片</button>
-      <textarea id="msgInput" rows="1" placeholder="发消息、粘贴抖音链接，或 Ctrl+V 直接发截图（Enter 发送，Shift+Enter 换行）"></textarea>
+      <textarea id="msgInput" rows="1" placeholder="发消息、粘贴抖音/B站链接，或 Ctrl+V 直接发截图（Enter 发送，Shift+Enter 换行）"></textarea>
       <button class="btn-primary" id="sendBtn" onclick="handleSend()">发送</button>
     </div>
   </main>
@@ -705,8 +705,8 @@
     <div class="modal-card">
       <div class="modal-title">链接快播</div>
       <div class="field">
-        <label>粘贴抖音分享口令或链接，直接无水印播放</label>
-        <textarea id="quickPlayInput" rows="3" placeholder="https://v.douyin.com/..."></textarea>
+        <label>粘贴抖音或 B 站分享口令/链接，直接无水印播放</label>
+        <textarea id="quickPlayInput" rows="3" placeholder="https://v.douyin.com/... 或 https://b23.tv/..."></textarea>
       </div>
       <div class="err-text" id="quickPlayErr"></div>
       <div class="modal-actions">
@@ -852,8 +852,10 @@
 
     function extractDouyinUrl(text) {
       if (!text) return null;
-      const m = text.match(/https?:\/\/[^\s"'<>]+(?:douyin\.com|iesdouyin\.com)[^\s"'<>]*/i);
-      return m ? m[0].replace(/[，。！？、）】》)\]]+$/, "") : null;
+      const m = text.match(/https?:\/\/[^\s"'<>]+(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*/i);
+      if (m) return m[0].replace(/[，。！？、）】》)\]]+$/, "");
+      const bv = text.match(/\bBV[0-9A-Za-z]{10}\b/);
+      return bv ? `https://www.bilibili.com/video/${bv[0]}` : null;
     }
 
     function formatDuration(ms) {

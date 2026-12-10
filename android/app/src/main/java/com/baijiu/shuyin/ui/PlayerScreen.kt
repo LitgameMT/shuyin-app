@@ -12,7 +12,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,12 +42,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,9 +66,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -64,7 +81,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,18 +90,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -100,10 +124,13 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.baijiu.shuyin.data.DouyinComment
 import com.baijiu.shuyin.data.DouyinMeta
+import com.baijiu.shuyin.data.PlayerEntry
 import com.baijiu.shuyin.data.PlayerPlaylist
+import com.baijiu.shuyin.data.ReplyMeta
 import com.baijiu.shuyin.data.SupabaseRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
 
 private const val DEFAULT_MOBILE_UA =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
@@ -114,14 +141,25 @@ fun PlayerScreen(
     repo: SupabaseRepository,
     onBack: () -> Unit
 ) {
-    val items = remember(playlist) {
-        mutableStateListOf<DouyinMeta>().apply { addAll(playlist.items) }
+    val entries = remember(playlist) {
+        mutableStateListOf<PlayerEntry>().apply { addAll(playlist.entries) }
     }
-    if (items.isEmpty()) return
+    if (entries.isEmpty()) return
 
-    val safeInit = playlist.initialIndex.coerceIn(0, items.lastIndex)
-    val pagerState = rememberPagerState(initialPage = safeInit) { items.size }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val safeInit = playlist.initialIndex.coerceIn(0, entries.lastIndex)
+    val pagerState = rememberPagerState(initialPage = safeInit) { entries.size }
+
+    // 播放器全局偏好开关（后台播放默认关闭）
+    var clearMode by remember { mutableStateOf(false) }
+    var autoPlayNext by remember { mutableStateOf(false) }
+    var backgroundPlay by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+
     var commentsTarget by remember { mutableStateOf<DouyinMeta?>(null) }
+    var menuTargetPage by remember { mutableStateOf<Int?>(null) }
+    var replyTargetEntry by remember { mutableStateOf<PlayerEntry?>(null) }
 
     Box(
         modifier = Modifier
@@ -133,37 +171,122 @@ fun PlayerScreen(
             beyondViewportPageCount = 0,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            val currentMeta = items[page]
+            val entry = entries[page]
+            val currentMeta = entry.meta
             val isActive = pagerState.settledPage == page
-            val indexBadge = if (items.size > 1) "${page + 1} / ${items.size}" else ""
+            val indexBadge = if (entries.size > 1) "${page + 1} / ${entries.size}" else ""
 
             if (currentMeta.isGallery) {
                 GalleryPlayerPage(
                     meta = currentMeta,
                     isActive = isActive,
+                    backgroundPlay = backgroundPlay,
                     indexBadge = indexBadge,
+                    canReply = playlist.roomId != null && entry.replyMeta != null,
                     repo = repo,
                     onOpenComments = { commentsTarget = currentMeta },
+                    onOpenReply = { replyTargetEntry = entry },
                     onBack = onBack
                 )
             } else {
                 VideoPlayerPage(
                     meta = currentMeta,
                     isActive = isActive,
+                    clearMode = clearMode,
+                    autoPlayNext = autoPlayNext,
+                    backgroundPlay = backgroundPlay,
+                    playbackSpeed = playbackSpeed,
                     indexBadge = indexBadge,
+                    canReply = playlist.roomId != null && entry.replyMeta != null,
                     repo = repo,
-                    onMetaRefreshed = { refreshed -> items[page] = refreshed },
+                    onSetClearMode = { clearMode = it },
+                    onSetSpeed = { playbackSpeed = it },
+                    onOpenMenu = { menuTargetPage = page },
+                    onAutoAdvance = {
+                        if (page + 1 < entries.size) {
+                            scope.launch { pagerState.animateScrollToPage(page + 1) }
+                        }
+                    },
+                    onMetaRefreshed = { refreshed ->
+                        entries[page] = entries[page].copy(meta = refreshed)
+                    },
                     onOpenComments = { commentsTarget = currentMeta },
+                    onOpenReply = { replyTargetEntry = entry },
                     onBack = onBack
                 )
             }
         }
 
+        // 长按上半屏弹出的深色菜单抽屉（参考图二、图三）
+        if (menuTargetPage != null) {
+            val targetIdx = menuTargetPage!!
+            val targetMeta = entries.getOrNull(targetIdx)?.meta
+            if (targetMeta != null) {
+                PlayerMenuBottomSheet(
+                    currentSpeed = playbackSpeed,
+                    clearMode = clearMode,
+                    autoPlayNext = autoPlayNext,
+                    backgroundPlay = backgroundPlay,
+                    onSelectSpeed = { playbackSpeed = it },
+                    onToggleClearMode = {
+                        clearMode = it
+                        menuTargetPage = null
+                    },
+                    onToggleAutoPlayNext = { autoPlayNext = it },
+                    onToggleBackgroundPlay = { backgroundPlay = it },
+                    onRefreshUrl = {
+                        menuTargetPage = null
+                        scope.launch {
+                            repo.parseDouyin(urlOrText = targetMeta.rawUrl, awemeId = targetMeta.awemeId)
+                                .onSuccess { refreshed ->
+                                    entries[targetIdx] = entries[targetIdx].copy(meta = refreshed)
+                                    Toast.makeText(context, "已刷新最新直链与数据", Toast.LENGTH_SHORT).show()
+                                }
+                                .onFailure {
+                                    Toast.makeText(context, it.message ?: "刷新失败", Toast.LENGTH_SHORT).show()
+                                }
+                        }
+                    },
+                    onCopyLink = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("video_url", targetMeta.rawUrl))
+                        Toast.makeText(context, "已复制原视频链接", Toast.LENGTH_SHORT).show()
+                        menuTargetPage = null
+                    },
+                    onDismiss = { menuTargetPage = null }
+                )
+            }
+        }
+
+        // 评论区抽屉
         if (commentsTarget != null) {
             CommentsBottomSheet(
                 meta = commentsTarget!!,
                 repo = repo,
                 onDismiss = { commentsTarget = null }
+            )
+        }
+
+        // 视频底部直接锐评输入弹窗（参考图六）
+        if (replyTargetEntry != null && playlist.roomId != null) {
+            val targetReply = replyTargetEntry!!.replyMeta
+            QuickReplyInputDialog(
+                replyMeta = targetReply,
+                onSend = { text ->
+                    val roomId = playlist.roomId
+                    replyTargetEntry = null
+                    scope.launch {
+                        repo.sendTextMessage(roomId, text, replyTo = targetReply)
+                            .onSuccess { msg ->
+                                repo.appendCachedMessage(roomId, msg)
+                                Toast.makeText(context, "锐评已发送到频道", Toast.LENGTH_SHORT).show()
+                            }
+                            .onFailure {
+                                Toast.makeText(context, it.message ?: "发送失败", Toast.LENGTH_SHORT).show()
+                            }
+                    }
+                },
+                onDismiss = { replyTargetEntry = null }
             )
         }
     }
@@ -176,6 +299,7 @@ private fun DouyinAvatar(
     size: Dp
 ) {
     val context = LocalContext.current
+    val referer = if (url.contains("hdslb.com")) "https://www.bilibili.com/" else "https://www.douyin.com/"
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -194,7 +318,7 @@ private fun DouyinAvatar(
                 model = ImageRequest.Builder(context)
                     .data(url)
                     .addHeader("User-Agent", DEFAULT_MOBILE_UA)
-                    .addHeader("Referer", "https://www.douyin.com/")
+                    .addHeader("Referer", referer)
                     .crossfade(true)
                     .build(),
                 contentDescription = name,
@@ -210,14 +334,26 @@ private fun DouyinAvatar(
 private fun VideoPlayerPage(
     meta: DouyinMeta,
     isActive: Boolean,
+    clearMode: Boolean,
+    autoPlayNext: Boolean,
+    backgroundPlay: Boolean,
+    playbackSpeed: Float,
     indexBadge: String,
+    canReply: Boolean,
     repo: SupabaseRepository,
+    onSetClearMode: (Boolean) -> Unit,
+    onSetSpeed: (Float) -> Unit,
+    onOpenMenu: () -> Unit,
+    onAutoAdvance: () -> Unit,
     onMetaRefreshed: (DouyinMeta) -> Unit,
     onOpenComments: () -> Unit,
+    onOpenReply: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
     var showOverlay by remember { mutableStateOf(true) }
@@ -228,11 +364,15 @@ private fun VideoPlayerPage(
     var duration by remember { mutableLongStateOf(meta.durationMs.coerceAtLeast(1L)) }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPosition by remember { mutableFloatStateOf(0f) }
-    var speedIndex by remember { mutableIntStateOf(1) }
-    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var hasTriedRefresh by remember { mutableStateOf(false) }
     var isLandscape by remember { mutableStateOf(false) }
+
+    // 长按下半屏临时 2x 倍速 + 下滑锁定状态（参考图一）
+    var isHolding2x by remember { mutableStateOf(false) }
+    var willLock2x by remember { mutableStateOf(false) }
+
+    val speedCycle = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
 
     DisposableEffect(Unit) {
         onDispose {
@@ -254,7 +394,7 @@ private fun VideoPlayerPage(
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
             .apply {
-                repeatMode = Player.REPEAT_MODE_ONE
+                repeatMode = if (autoPlayNext) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
                 playWhenReady = isActive
                 if (meta.playUrl.isNotBlank()) {
                     setMediaItem(MediaItem.fromUri(meta.playUrl))
@@ -263,7 +403,30 @@ private fun VideoPlayerPage(
             }
     }
 
-    // 上下滑动切换时，仅当前页播放，非当前页立即暂停防止串音
+    // 同步自动连播模式
+    LaunchedEffect(autoPlayNext, exoPlayer) {
+        exoPlayer.repeatMode = if (autoPlayNext) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+    }
+
+    // 同步倍速（长按临时 2x 优先）
+    LaunchedEffect(playbackSpeed, isHolding2x, exoPlayer) {
+        val effective = if (isHolding2x) 2.0f else playbackSpeed
+        exoPlayer.playbackParameters = PlaybackParameters(effective)
+    }
+
+    // 后台播放生命周期控制（默认关闭：切后台自动暂停）
+    DisposableEffect(lifecycleOwner, exoPlayer, backgroundPlay, isActive) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !backgroundPlay) {
+                exoPlayer.pause()
+            } else if (event == Lifecycle.Event.ON_START && isActive && !backgroundPlay) {
+                // 回到前台保持原暂停/播放状态不强行打扰，或若原本在播可由用户点击恢复
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(isActive, exoPlayer) {
         if (isActive) {
             exoPlayer.playWhenReady = true
@@ -274,13 +437,15 @@ private fun VideoPlayerPage(
         }
     }
 
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, autoPlayNext) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     errorMessage = null
                     if (exoPlayer.duration > 0) duration = exoPlayer.duration
+                } else if (playbackState == Player.STATE_ENDED && autoPlayNext && isActive) {
+                    onAutoAdvance()
                 }
             }
 
@@ -326,17 +491,105 @@ private fun VideoPlayerPage(
         }
     }
 
+    var lastTapTime by remember { mutableLongStateOf(0L) }
+    val lockSlideThresholdPx = with(density) { 56.dp.toPx() }
+    val moveSlopPx = with(density) { 18.dp.toPx() }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(exoPlayer) {
-                detectTapGestures(
-                    onTap = { showOverlay = !showOverlay },
-                    onDoubleTap = {
-                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+            // 统一手势层：双指外滑清屏/内滑退出、上半屏长按菜单、下半屏长按2倍速+下滑锁定、单击/双击
+            .pointerInput(exoPlayer, clearMode) {
+                awaitEachGesture {
+                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                    val downTime = System.currentTimeMillis()
+                    val downPos = firstDown.position
+                    val isBottomHalf = downPos.y >= size.height * 0.5f
+
+                    var longPressTriggered = false
+                    var multiTouchZoom = 1f
+                    var isMultiTouch = false
+                    var movedTooMuch = false
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+
+                        // 双指外张进入清屏 / 双指内捏退出清屏
+                        if (pressed.size >= 2) {
+                            isMultiTouch = true
+                            val zoom = event.calculateZoom()
+                            if (zoom != 1f) {
+                                multiTouchZoom *= zoom
+                                event.changes.forEach { it.consume() }
+                                if (!clearMode && multiTouchZoom > 1.16f) {
+                                    onSetClearMode(true)
+                                    Toast.makeText(context, "已进入清屏播放（双指内滑退出）", Toast.LENGTH_SHORT).show()
+                                    break
+                                } else if (clearMode && multiTouchZoom < 0.85f) {
+                                    onSetClearMode(false)
+                                    Toast.makeText(context, "已退出清屏播放", Toast.LENGTH_SHORT).show()
+                                    break
+                                }
+                            }
+                            continue
+                        }
+
+                        if (pressed.isEmpty()) {
+                            // 手指全部抬起
+                            if (longPressTriggered && isHolding2x) {
+                                if (willLock2x) {
+                                    onSetSpeed(2.0f)
+                                    Toast.makeText(context, "已锁定 2 倍速", Toast.LENGTH_SHORT).show()
+                                }
+                                isHolding2x = false
+                                willLock2x = false
+                            } else if (!isMultiTouch && !longPressTriggered && !movedTooMuch) {
+                                // 单击 / 双击判断
+                                val now = System.currentTimeMillis()
+                                if (now - lastTapTime < 280L) {
+                                    lastTapTime = 0L
+                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                } else {
+                                    lastTapTime = now
+                                    if (!clearMode) showOverlay = !showOverlay
+                                }
+                            }
+                            break
+                        }
+
+                        val cur = pressed.first()
+                        val dx = cur.position.x - downPos.x
+                        val dy = cur.position.y - downPos.y
+                        val dist = hypot(dx, dy)
+
+                        if (!longPressTriggered) {
+                            if (dist > moveSlopPx) {
+                                // 提前发生明显滑动，放行给 VerticalPager 上下切视频
+                                movedTooMuch = true
+                                break
+                            }
+                            if (System.currentTimeMillis() - downTime >= 320L) {
+                                longPressTriggered = true
+                                if (isBottomHalf) {
+                                    isHolding2x = true
+                                    willLock2x = false
+                                    cur.consume()
+                                } else {
+                                    // 长按上半屏弹出深色菜单
+                                    cur.consume()
+                                    onOpenMenu()
+                                    break
+                                }
+                            }
+                        } else if (isHolding2x) {
+                            // 下半屏长按中：向下滑超过阈值锁定 2 倍速
+                            cur.consume()
+                            willLock2x = dy > lockSlideThresholdPx
+                        }
                     }
-                )
+                }
             }
     ) {
         AndroidView(
@@ -384,7 +637,7 @@ private fun VideoPlayerPage(
             }
         }
 
-        if (!isPlaying && !isBuffering && errorMessage == null) {
+        if (!isPlaying && !isBuffering && errorMessage == null && !isHolding2x) {
             Surface(
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.48f),
@@ -403,253 +656,689 @@ private fun VideoPlayerPage(
             }
         }
 
-        AnimatedVisibility(
-            visible = showOverlay,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                // 顶部返回 + 频道视频序号 + 刷新直链
+        // ====== 模式 A：长按下半屏 2 倍速提示条（参考图一） ======
+        if (isHolding2x) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+            ) {
                 Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(vertical = 18.dp)
+                ) {
+                    Icon(
+                        Icons.Default.KeyboardDoubleArrowDown,
+                        contentDescription = null,
+                        tint = if (willLock2x) Color(0xFF79C2A6) else Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (willLock2x) "松手锁定 2 倍速" else "2 倍速播放中 · 下滑松手锁定 2 倍速",
+                        color = if (willLock2x) Color(0xFF79C2A6) else Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+        // ====== 模式 B：清屏播放界面（严格参考图四） ======
+        else if (clearMode) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+            ) {
+                // 横屏全屏观看小胶囊
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))
-                        )
-                        .statusBarsPadding()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(bottom = 14.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回",
-                            tint = Color.White
-                        )
-                    }
-                    if (indexBadge.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color.Black.copy(alpha = 0.45f)
-                        ) {
-                            Text(
-                                text = "上下滑切换 · $indexBadge",
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = {
-                            isBuffering = true
-                            scope.launch {
-                                repo.parseDouyin(urlOrText = meta.rawUrl, awemeId = meta.awemeId)
-                                    .onSuccess {
-                                        onMetaRefreshed(it)
-                                        Toast.makeText(context, "已刷新最新直链与统计", Toast.LENGTH_SHORT).show()
-                                    }
-                                    .onFailure {
-                                        isBuffering = false
-                                        Toast.makeText(context, it.message ?: "刷新失败", Toast.LENGTH_SHORT).show()
-                                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.Black.copy(alpha = 0.5f),
+                        modifier = Modifier.clickable {
+                            isLandscape = !isLandscape
+                            activity?.requestedOrientation = if (isLandscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                             }
                         }
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "刷新直链", tint = Color.White)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.ScreenRotation,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (isLandscape) "恢复竖屏" else "全屏观看",
+                                color = Color.White,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 }
 
-                // 底部渐变 + B 站风格排布
-                Column(
+                // 贴底细进度条
+                Slider(
+                    value = sliderPosition,
+                    onValueChange = {
+                        isDraggingSlider = true
+                        sliderPosition = it
+                        currentPosition = (it * duration).toLong()
+                    },
+                    onValueChangeFinished = {
+                        exoPlayer.seekTo((sliderPosition * duration).toLong())
+                        isDraggingSlider = false
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                    ),
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.45f),
-                                    Color.Black.copy(alpha = 0.84f)
-                                )
-                            )
-                        )
-                        .navigationBarsPadding()
+                        .height(20.dp)
+                        .padding(horizontal = 8.dp)
+                )
+
+                // 图四风格清屏底栏：退出清屏 × | 后退5秒 | 暂停/播放 | 前进5秒 | 倍速
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.86f))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clickable { onSetClearMode(false) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Close, contentDescription = "退出清屏", tint = Color.White)
+                        }
+                    }
+                    IconButton(onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 5000).coerceAtLeast(0)) }) {
+                        Icon(
+                            Icons.Default.Replay5,
+                            contentDescription = "后退5秒",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
+                    ) {
+                        Icon(
+                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "播放/暂停",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    IconButton(onClick = { exoPlayer.seekTo((exoPlayer.currentPosition + 5000).coerceAtMost(duration)) }) {
+                        Icon(
+                            Icons.Default.Forward5,
+                            contentDescription = "前进5秒",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .height(44.dp)
+                            .clickable {
+                                val nextIdx = (speedCycle.indexOf(playbackSpeed).let { if (it == -1) 1 else it } + 1) % speedCycle.size
+                                onSetSpeed(speedCycle[nextIdx])
+                            }
+                            .padding(horizontal = 14.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "${playbackSpeed}x",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        // ====== 模式 C：正常 B 站沉浸播放界面 + 底部锐评输入条（参考图五） ======
+        else {
+            AnimatedVisibility(
+                visible = showOverlay,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // 顶部返回 + 视频序号 + 菜单按钮
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 14.dp, end = 10.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.Bottom
+                            .background(
+                                Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))
+                            )
+                            .statusBarsPadding()
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // 左下：作者圆形头像 + 昵称 + 发布时间 + 可展开简介
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                DouyinAvatar(
-                                    url = meta.authorAvatar,
-                                    name = meta.author,
-                                    size = 40.dp
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "返回",
+                                tint = Color.White
+                            )
+                        }
+                        if (indexBadge.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.Black.copy(alpha = 0.45f)
+                            ) {
+                                Text(
+                                    text = "上下滑切换 · $indexBadge",
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
+                            }
+                        }
+                        IconButton(onClick = onOpenMenu) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "播放菜单", tint = Color.White)
+                        }
+                    }
+
+                    // 底部渐变区
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.45f),
+                                        Color.Black.copy(alpha = 0.88f)
+                                    )
+                                )
+                            )
+                            .navigationBarsPadding()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 10.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            // 左下：作者圆形头像 + 昵称 + 发布时间 + 可展开简介
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    DouyinAvatar(url = meta.authorAvatar, name = meta.author, size = 40.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = meta.author.ifBlank { "未知作者" },
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (meta.publishTime.isNotBlank()) {
+                                            Text(
+                                                text = meta.publishTime.take(10),
+                                                color = Color.White.copy(alpha = 0.7f),
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { expandDesc = !expandDesc }
+                                ) {
                                     Text(
-                                        text = meta.author.ifBlank { "未知作者" },
-                                        color = Color.White,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
+                                        text = meta.title.ifBlank { "无标题作品" },
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp,
+                                        maxLines = if (expandDesc) 12 else 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (meta.publishTime.isNotBlank()) {
+                                    if (meta.title.length > 34) {
                                         Text(
-                                            text = meta.publishTime.take(10),
-                                            color = Color.White.copy(alpha = 0.7f),
-                                            fontSize = 11.sp
+                                            text = if (expandDesc) "收起 ∧" else "展开完整简介 ∨",
+                                            color = Color.White.copy(alpha = 0.65f),
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(top = 3.dp)
                                         )
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(10.dp))
+
+                            // 右侧竖排统计与评论交互列
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { expandDesc = !expandDesc }
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(15.dp),
+                                modifier = Modifier.padding(bottom = 4.dp)
                             ) {
-                                Text(
-                                    text = meta.title.ifBlank { "无标题作品" },
-                                    color = Color.White.copy(alpha = 0.94f),
-                                    fontSize = 14.sp,
-                                    lineHeight = 20.sp,
-                                    maxLines = if (expandDesc) 12 else 2,
-                                    overflow = TextOverflow.Ellipsis
+                                BiliActionIcon(
+                                    icon = Icons.Default.ThumbUp,
+                                    label = formatCount(meta.diggCount),
+                                    onClick = {
+                                        Toast.makeText(context, "原视频点赞：${meta.diggCount}", Toast.LENGTH_SHORT).show()
+                                    }
                                 )
-                                if (meta.title.length > 34) {
-                                    Text(
-                                        text = if (expandDesc) "收起 ∧" else "展开完整简介 ∨",
-                                        color = Color.White.copy(alpha = 0.65f),
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(top = 3.dp)
-                                    )
-                                }
+                                BiliActionIcon(
+                                    icon = Icons.Default.ChatBubble,
+                                    label = if (meta.commentCount > 0) formatCount(meta.commentCount) else "评论",
+                                    onClick = onOpenComments
+                                )
+                                BiliActionIcon(
+                                    icon = Icons.Default.Star,
+                                    label = formatCount(meta.collectCount),
+                                    onClick = {
+                                        Toast.makeText(context, "原视频收藏：${meta.collectCount}", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                                BiliActionIcon(
+                                    icon = Icons.Default.Share,
+                                    label = if (meta.shareCount > 0) formatCount(meta.shareCount) else "复制",
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("video_url", meta.rawUrl))
+                                        Toast.makeText(context, "已复制原视频链接", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
                             }
                         }
 
-                        // 右侧竖排统计与评论交互列
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.padding(bottom = 4.dp)
+                        // 细进度条
+                        Slider(
+                            value = sliderPosition,
+                            onValueChange = {
+                                isDraggingSlider = true
+                                sliderPosition = it
+                                currentPosition = (it * duration).toLong()
+                            },
+                            onValueChangeFinished = {
+                                exoPlayer.seekTo((sliderPosition * duration).toLong())
+                                isDraggingSlider = false
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = Color.White,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(22.dp)
+                                .padding(horizontal = 10.dp)
+                        )
+
+                        // 最底行：左「在此处对视频锐评」输入框（参考图五），右倍速 + 旋转
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            BiliActionIcon(
-                                icon = Icons.Default.ThumbUp,
-                                label = formatCount(meta.diggCount),
-                                onClick = {
-                                    Toast.makeText(context, "原视频点赞：${meta.diggCount}", Toast.LENGTH_SHORT).show()
+                            if (canReply) {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .clickable(onClick = onOpenReply)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.CenterStart,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        Text(
+                                            text = "在此处对视频锐评",
+                                            color = Color.White.copy(alpha = 0.65f),
+                                            fontSize = 13.sp
+                                        )
+                                    }
                                 }
-                            )
-                            BiliActionIcon(
-                                icon = Icons.Default.ChatBubble,
-                                label = if (meta.commentCount > 0) formatCount(meta.commentCount) else "评论",
-                                onClick = onOpenComments
-                            )
-                            BiliActionIcon(
-                                icon = Icons.Default.Star,
-                                label = formatCount(meta.collectCount),
+                            } else {
+                                Text(
+                                    text = "${formatDuration(currentPosition)} / ${formatDuration(duration)}",
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            TextButton(
                                 onClick = {
-                                    Toast.makeText(context, "原视频收藏：${meta.collectCount}", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                            BiliActionIcon(
-                                icon = Icons.Default.Share,
-                                label = if (meta.shareCount > 0) formatCount(meta.shareCount) else "复制",
+                                    val nextIdx = (speedCycle.indexOf(playbackSpeed).let { if (it == -1) 1 else it } + 1) % speedCycle.size
+                                    onSetSpeed(speedCycle[nextIdx])
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = "${playbackSpeed}x",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            IconButton(
                                 onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("douyin_url", meta.rawUrl))
-                                    Toast.makeText(context, "已复制原视频链接", Toast.LENGTH_SHORT).show()
-                                }
+                                    isLandscape = !isLandscape
+                                    activity?.requestedOrientation = if (isLandscape) {
+                                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                    } else {
+                                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                    }
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.ScreenRotation,
+                                    contentDescription = "旋转全屏",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerMenuBottomSheet(
+    currentSpeed: Float,
+    clearMode: Boolean,
+    autoPlayNext: Boolean,
+    backgroundPlay: Boolean,
+    onSelectSpeed: (Float) -> Unit,
+    onToggleClearMode: (Boolean) -> Unit,
+    onToggleAutoPlayNext: (Boolean) -> Unit,
+    onToggleBackgroundPlay: (Boolean) -> Unit,
+    onRefreshUrl: () -> Unit,
+    onCopyLink: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF1A1D1B),
+        contentColor = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 倍速选择排（参考图二）
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White.copy(alpha = 0.06f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Icon(Icons.Default.Speed, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("倍速", fontSize = 14.sp, color = Color.White)
+                    Spacer(Modifier.width(12.dp))
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        speeds.forEach { spd ->
+                            val selected = currentSpeed == spd
+                            Text(
+                                text = "${spd}",
+                                color = if (selected) Color(0xFF79C2A6) else Color.White.copy(alpha = 0.65f),
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onSelectSpeed(spd) }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
                             )
                         }
                     }
+                }
+            }
 
-                    Slider(
-                        value = sliderPosition,
-                        onValueChange = {
-                            isDraggingSlider = true
-                            sliderPosition = it
-                            currentPosition = (it * duration).toLong()
-                        },
-                        onValueChangeFinished = {
-                            exoPlayer.seekTo((sliderPosition * duration).toLong())
-                            isDraggingSlider = false
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp)
-                            .padding(horizontal = 10.dp)
+            // 开关组（参考图二、图三：清屏播放、自动连播、后台播放）
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White.copy(alpha = 0.06f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    MenuSwitchRow(
+                        icon = Icons.Default.Fullscreen,
+                        title = "清屏播放",
+                        subtitle = "也可双指外滑开启 / 双指内滑退出",
+                        checked = clearMode,
+                        onCheckedChange = onToggleClearMode
                     )
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    MenuSwitchRow(
+                        icon = Icons.Default.PlaylistPlay,
+                        title = "自动连播",
+                        subtitle = "当前视频播完自动切到频道下一条",
+                        checked = autoPlayNext,
+                        onCheckedChange = onToggleAutoPlayNext
+                    )
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    MenuSwitchRow(
+                        icon = Icons.Default.Headphones,
+                        title = "后台播放",
+                        subtitle = "默认关闭；开启后切后台继续播放音频",
+                        checked = backgroundPlay,
+                        onCheckedChange = onToggleBackgroundPlay
+                    )
+                }
+            }
 
+            // 快捷动作
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onRefreshUrl)
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 12.dp)
                     ) {
-                        IconButton(
-                            onClick = {
-                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                            }
-                        ) {
-                            Icon(
-                                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = "播放/暂停",
-                                tint = Color.White
-                            )
-                        }
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("刷新直链", fontSize = 13.sp, color = Color.White)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onCopyLink)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("复制原链接", fontSize = 13.sp, color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Medium)
+            Text(subtitle, fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f))
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Color(0xFF2D5A4C)
+            )
+        )
+    }
+}
+
+@Composable
+private fun QuickReplyInputDialog(
+    replyMeta: ReplyMeta?,
+    onSend: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        delay(80)
+        focusRequester.requestFocus()
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(onClick = onDismiss)
+                .imePadding()
+        ) {
+            Surface(
+                color = Color.White,
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .clickable(enabled = false) {}
+            ) {
+                Column(
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    if (replyMeta != null) {
                         Text(
-                            text = "${formatDuration(currentPosition)} / ${formatDuration(duration)}",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 12.sp
+                            text = "锐评回复：${replyMeta.preview}",
+                            fontSize = 11.sp,
+                            color = Color(0xFF5A6660),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
                         )
-                        Spacer(Modifier.weight(1f))
-                        TextButton(
-                            onClick = {
-                                speedIndex = (speedIndex + 1) % speeds.size
-                                exoPlayer.playbackParameters = PlaybackParameters(speeds[speedIndex])
-                            }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            placeholder = { Text("在此处对视频锐评", fontSize = 14.sp, color = Color(0xFF8A948F)) },
+                            maxLines = 3,
+                            shape = RoundedCornerShape(22.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color(0xFFF3F5F3),
+                                unfocusedContainerColor = Color(0xFFF3F5F3),
+                                focusedBorderColor = Color(0xFF2D5A4C),
+                                unfocusedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(focusRequester)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = if (text.isNotBlank()) Color(0xFF2D5A4C) else Color(0xFFC8D0CA),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clickable(enabled = text.isNotBlank()) { onSend(text.trim()) }
                         ) {
-                            Text(
-                                text = "${speeds[speedIndex]}x",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                isLandscape = !isLandscape
-                                activity?.requestedOrientation = if (isLandscape) {
-                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                } else {
-                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                }
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.ArrowUpward,
+                                    contentDescription = "发送锐评",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
-                        ) {
-                            Icon(
-                                Icons.Default.ScreenRotation,
-                                contentDescription = "旋转全屏",
-                                tint = Color.White
-                            )
                         }
                     }
                 }
@@ -692,12 +1381,16 @@ private fun BiliActionIcon(
 private fun GalleryPlayerPage(
     meta: DouyinMeta,
     isActive: Boolean,
+    backgroundPlay: Boolean,
     indexBadge: String,
+    canReply: Boolean,
     repo: SupabaseRepository,
     onOpenComments: () -> Unit,
+    onOpenReply: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val pagerState = rememberPagerState(pageCount = { meta.images.size.coerceAtLeast(1) })
     var isMuted by remember { mutableStateOf(false) }
     var expandDesc by remember { mutableStateOf(false) }
@@ -719,6 +1412,16 @@ private fun GalleryPlayerPage(
                     prepare()
                 }
         }
+    }
+
+    DisposableEffect(lifecycleOwner, bgmPlayer, backgroundPlay) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !backgroundPlay) {
+                bgmPlayer?.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
     LaunchedEffect(isActive, bgmPlayer) {
@@ -805,62 +1508,91 @@ private fun GalleryPlayerPage(
             }
         }
 
-        Row(
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(
-                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))
+                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
                 )
                 .navigationBarsPadding()
-                .padding(start = 14.dp, end = 10.dp, bottom = 14.dp, top = 20.dp),
-            verticalAlignment = Alignment.Bottom
         ) {
-            Column(
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp)
-                    .clickable { expandDesc = !expandDesc }
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 10.dp, bottom = 10.dp, top = 20.dp),
+                verticalAlignment = Alignment.Bottom
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    DouyinAvatar(url = meta.authorAvatar, name = meta.author, size = 38.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = meta.author.ifBlank { "未知作者" },
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (meta.publishTime.isNotBlank()) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
+                        .clickable { expandDesc = !expandDesc }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        DouyinAvatar(url = meta.authorAvatar, name = meta.author, size = 38.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
                             Text(
-                                text = meta.publishTime.take(10),
-                                color = Color.White.copy(alpha = 0.7f),
-                                fontSize = 11.sp
+                                text = meta.author.ifBlank { "未知作者" },
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
+                            if (meta.publishTime.isNotBlank()) {
+                                Text(
+                                    text = meta.publishTime.take(10),
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 11.sp
+                                )
+                            }
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = meta.title.ifBlank { "图文作品" },
+                        color = Color.White.copy(alpha = 0.94f),
+                        fontSize = 14.sp,
+                        maxLines = if (expandDesc) 12 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = meta.title.ifBlank { "图文作品" },
-                    color = Color.White.copy(alpha = 0.94f),
-                    fontSize = 14.sp,
-                    maxLines = if (expandDesc) 12 else 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    BiliActionIcon(Icons.Default.ThumbUp, formatCount(meta.diggCount)) {}
+                    BiliActionIcon(
+                        Icons.Default.ChatBubble,
+                        if (meta.commentCount > 0) formatCount(meta.commentCount) else "评论",
+                        onOpenComments
+                    )
+                    BiliActionIcon(Icons.Default.Star, formatCount(meta.collectCount)) {}
+                }
             }
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                BiliActionIcon(Icons.Default.ThumbUp, formatCount(meta.diggCount)) {}
-                BiliActionIcon(
-                    Icons.Default.ChatBubble,
-                    if (meta.commentCount > 0) formatCount(meta.commentCount) else "评论",
-                    onOpenComments
-                )
-                BiliActionIcon(Icons.Default.Star, formatCount(meta.collectCount)) {}
+
+            if (canReply) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(onClick = onOpenReply)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    ) {
+                        Text(
+                            text = "在此处对视频锐评",
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = 13.sp
+                        )
+                    }
+                }
             }
         }
     }
