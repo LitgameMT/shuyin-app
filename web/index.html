@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="referrer" content="no-referrer" />
   <title>鼠音 · 电脑版</title>
+  <link rel="icon" type="image/png" href="./icon.png" />
+  <link rel="shortcut icon" href="./shuyin.ico" />
   <style>
     :root {
       --primary: #2D5A4C;
@@ -64,16 +66,11 @@
       min-width: 0;
     }
     .brand-icon {
-      width: 34px;
-      height: 34px;
+      width: 36px;
+      height: 36px;
       border-radius: 10px;
-      background: var(--primary);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #F4F6F3;
-      font-weight: 700;
-      font-size: 16px;
+      object-fit: cover;
+      display: block;
       flex-shrink: 0;
     }
     .brand-info { min-width: 0; }
@@ -487,7 +484,7 @@
   <aside class="sidebar">
     <div class="sidebar-header">
       <div class="brand">
-        <div class="brand-icon">鼠</div>
+        <img class="brand-icon" src="./icon.png" alt="鼠音" />
         <div class="brand-info">
           <div class="brand-title">鼠音 · 电脑版</div>
           <div class="brand-sub" id="userSubtitle">未登录</div>
