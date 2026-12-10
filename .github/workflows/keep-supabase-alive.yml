@@ -1,0 +1,34 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    # 每天北京时间 08:15 自动唤醒一次，防止 Supabase 免费版 7 天休眠
+    - cron: "15 0 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Ping Supabase Postgres RPC & Edge Function
+        env:
+          SUPABASE_URL: ${{ secrets.SHUYIN_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SHUYIN_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "未配置 SHUYIN_SUPABASE_URL 或 SHUYIN_SUPABASE_ANON_KEY，跳过保活。"
+            exit 0
+          fi
+
+          echo "1. 检查 Postgres health_check RPC..."
+          curl -fsS -X POST "${SUPABASE_URL%/}/rest/v1/rpc/health_check" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{}'
+          echo ""
+
+          echo "2. 检查 Edge Function health..."
+          curl -fsS "${SUPABASE_URL%/}/functions/v1/health" \
+            -H "apikey: ${SUPABASE_ANON_KEY}"
+          echo ""

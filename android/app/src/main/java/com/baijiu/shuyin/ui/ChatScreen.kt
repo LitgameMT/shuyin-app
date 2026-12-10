@@ -1,0 +1,568 @@
+package com.baijiu.shuyin.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.baijiu.shuyin.data.ChatMessage
+import com.baijiu.shuyin.data.DouyinLinkDetector
+import com.baijiu.shuyin.data.DouyinMeta
+import com.baijiu.shuyin.data.Room
+import com.baijiu.shuyin.data.SupabaseRepository
+import kotlinx.coroutines.launch
+
+private const val COVER_UA =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(
+    room: Room,
+    mySenderId: String,
+    repo: SupabaseRepository,
+    onOpenPlayer: (DouyinMeta) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var messages by remember(room.id) { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var isLoading by remember(room.id) { mutableStateOf(true) }
+    var isSending by remember { mutableStateOf(false) }
+    var inputText by remember { mutableStateOf("") }
+    var previewImageUrl by remember { mutableStateOf<String?>(null) }
+
+    fun appendUnique(msg: ChatMessage) {
+        if (messages.none { it.id == msg.id }) {
+            messages = messages + msg
+        }
+    }
+
+    fun refreshMessages() {
+        scope.launch {
+            isLoading = true
+            repo.fetchMessages(room.id)
+                .onSuccess { messages = it }
+                .onFailure { snackbarHostState.showSnackbar(it.message ?: "刷新失败") }
+            isLoading = false
+        }
+    }
+
+    // 首次拉取消息
+    LaunchedEffect(room.id) {
+        refreshMessages()
+    }
+
+    // 前台 Realtime WebSocket 实时订阅，离开页面立即断开
+    DisposableEffect(room.id) {
+        val unsubscribe = repo.subscribeRoomMessages(room.id, scope) { incoming ->
+            scope.launch {
+                appendUnique(incoming)
+            }
+        }
+        onDispose { unsubscribe() }
+    }
+
+    // 有新消息自动滚动到底部
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isSending = true
+                repo.uploadImageAndSend(context, room.id, uri)
+                    .onSuccess { appendUnique(it) }
+                    .onFailure { snackbarHostState.showSnackbar(it.message ?: "图片发送失败") }
+                isSending = false
+            }
+        }
+    }
+
+    val hasDouyinLink = remember(inputText) { DouyinLinkDetector.containsDouyinLink(inputText) }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(room.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "暗号：${room.code}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { refreshMessages() }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "刷新")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                if (isLoading && messages.isEmpty()) {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                } else if (messages.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "这里很安静",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "发一句消息、一张图，或直接粘贴抖音分享链接试试",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(messages, key = { it.id }) { msg ->
+                            MessageItemRow(
+                                message = msg,
+                                isMine = msg.senderId == mySenderId,
+                                onOpenPlayer = onOpenPlayer,
+                                onPreviewImage = { previewImageUrl = it }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 输入提示条：识别到抖音链接时提示将生成封面卡片
+            if (hasDouyinLink) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "已识别抖音链接，发送后将自动解析为高清封面卡片",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            // 底部极简输入栏
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        enabled = !isSending,
+                        onClick = {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    ) {
+                        Icon(
+                            Icons.Default.Image,
+                            contentDescription = "发送图片",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        placeholder = { Text("说点什么，或粘贴抖音链接...", fontSize = 14.sp) },
+                        maxLines = 4,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Spacer(Modifier.width(6.dp))
+
+                    if (isSending) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier
+                                .padding(10.dp)
+                                .size(22.dp)
+                        )
+                    } else {
+                        IconButton(
+                            enabled = inputText.isNotBlank(),
+                            onClick = {
+                                val textToSend = inputText.trim()
+                                inputText = ""
+                                scope.launch {
+                                    isSending = true
+                                    val url = DouyinLinkDetector.extractUrl(textToSend)
+                                    val result = if (url != null) {
+                                        // 如果用户只粘贴了纯链接则不留备注，若附带简短留言则保留
+                                        val note = if (textToSend.length < 40 && textToSend != url) {
+                                            textToSend.replace(url, "").trim()
+                                        } else {
+                                            null
+                                        }
+                                        repo.sendDouyinMessage(room.id, url, note)
+                                    } else {
+                                        repo.sendTextMessage(room.id, textToSend)
+                                    }
+                                    result
+                                        .onSuccess { appendUnique(it) }
+                                        .onFailure {
+                                            inputText = textToSend
+                                            snackbarHostState.showSnackbar(it.message ?: "发送失败")
+                                        }
+                                    isSending = false
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "发送",
+                                tint = if (inputText.isNotBlank()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 全屏查看大图弹窗
+    if (previewImageUrl != null) {
+        Dialog(
+            onDismissRequest = { previewImageUrl = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable { previewImageUrl = null }
+            ) {
+                AsyncImage(
+                    model = previewImageUrl,
+                    contentDescription = "图片预览",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageItemRow(
+    message: ChatMessage,
+    isMine: Boolean,
+    onOpenPlayer: (DouyinMeta) -> Unit,
+    onPreviewImage: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
+    ) {
+        Text(
+            text = message.senderName.ifBlank { "匿名" },
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+
+        when (message.msgType) {
+            "douyin" -> {
+                val meta = message.douyinMeta
+                if (meta != null) {
+                    DouyinCardBubble(
+                        meta = meta,
+                        note = message.content,
+                        isMine = isMine,
+                        onClick = { onOpenPlayer(meta) }
+                    )
+                }
+            }
+
+            "image" -> {
+                val url = message.imageUrl.orEmpty()
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .widthIn(max = 240.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { if (url.isNotBlank()) onPreviewImage(url) }
+                ) {
+                    AsyncImage(
+                        model = url,
+                        contentDescription = "聊天图片",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(4f / 3f)
+                    )
+                }
+            }
+
+            else -> {
+                Surface(
+                    shape = RoundedCornerShape(
+                        topStart = 16.dp,
+                        topEnd = 16.dp,
+                        bottomStart = if (isMine) 16.dp else 4.dp,
+                        bottomEnd = if (isMine) 4.dp else 16.dp
+                    ),
+                    color = if (isMine) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    tonalElevation = if (isMine) 0.dp else 1.dp,
+                    modifier = Modifier.widthIn(max = 280.dp)
+                ) {
+                    Text(
+                        text = message.content.orEmpty(),
+                        color = if (isMine) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        fontSize = 15.sp,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DouyinCardBubble(
+    meta: DouyinMeta,
+    note: String?,
+    isMine: Boolean,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        shadowElevation = 1.dp,
+        modifier = Modifier
+            .width(252.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column {
+            // 封面预览图 + 居中播放角标 + 右上角类型标签
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f)
+                    .background(Color(0xFF1F2623))
+            ) {
+                if (meta.coverUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(meta.coverUrl)
+                            .addHeader("User-Agent", COVER_UA)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = meta.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // 居中播放按钮
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.52f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(46.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (meta.isGallery) Icons.Default.Collections else Icons.Default.PlayArrow,
+                            contentDescription = "播放",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                // 右上角标签（图集张数 / 视频时长）
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.58f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                ) {
+                    val badge = if (meta.isGallery) {
+                        "图文 · ${meta.images.size}张"
+                    } else if (meta.durationMs > 0) {
+                        formatDuration(meta.durationMs)
+                    } else {
+                        "视频"
+                    }
+                    Text(
+                        text = badge,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            // 标题 + 作者 + 可选留言
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Text(
+                    text = meta.title.ifBlank { "抖音分享作品" },
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "@${meta.author}",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!note.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isMine) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "留言：$note",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

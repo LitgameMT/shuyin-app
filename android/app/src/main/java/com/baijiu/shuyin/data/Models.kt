@@ -1,0 +1,67 @@
+package com.baijiu.shuyin.data
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Room(
+    val id: String,
+    val code: String,
+    val name: String,
+    @SerialName("created_by") val createdBy: String = "",
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class DouyinMeta(
+    @SerialName("aweme_id") val awemeId: String = "",
+    @SerialName("raw_url") val rawUrl: String = "",
+    val title: String = "无标题作品",
+    val author: String = "未知作者",
+    @SerialName("cover_url") val coverUrl: String = "",
+    @SerialName("media_type") val mediaType: String = "video", // "video" | "gallery"
+    @SerialName("play_url") val playUrl: String = "",
+    @SerialName("backup_play_urls") val backupPlayUrls: List<String> = emptyList(),
+    val images: List<String> = emptyList(),
+    @SerialName("music_url") val musicUrl: String = "",
+    @SerialName("duration_ms") val durationMs: Long = 0L,
+    @SerialName("play_headers") val playHeaders: Map<String, String> = emptyMap(),
+    @SerialName("parsed_at") val parsedAt: String = ""
+) {
+    val isGallery: Boolean get() = mediaType == "gallery" && images.isNotEmpty()
+}
+
+@Serializable
+data class ChatMessage(
+    val id: String = "",
+    @SerialName("room_id") val roomId: String = "",
+    @SerialName("sender_id") val senderId: String = "",
+    @SerialName("sender_name") val senderName: String = "",
+    @SerialName("msg_type") val msgType: String = "text", // "text" | "image" | "douyin"
+    val content: String? = null,
+    @SerialName("image_url") val imageUrl: String? = null,
+    @SerialName("douyin_meta") val douyinMeta: DouyinMeta? = null,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class ParseDouyinResponse(
+    val ok: Boolean = false,
+    val data: DouyinMeta? = null,
+    val error: String? = null
+)
+
+object DouyinLinkDetector {
+    private val regex = Regex(
+        """https?://[^\s"'<>]+(?:douyin\.com|iesdouyin\.com)[^\s"'<>]*""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun extractUrl(text: String?): String? {
+        if (text.isNullOrBlank()) return null
+        val match = regex.find(text) ?: return null
+        return match.value.trimEnd('，', '。', '！', '？', '、', '）', '】', '》', ')', ']')
+    }
+
+    fun containsDouyinLink(text: String?): Boolean = extractUrl(text) != null
+}

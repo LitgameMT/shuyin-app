@@ -1,0 +1,290 @@
+package com.baijiu.shuyin
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.baijiu.shuyin.data.DouyinLinkDetector
+import com.baijiu.shuyin.data.DouyinMeta
+import com.baijiu.shuyin.data.LocalPrefs
+import com.baijiu.shuyin.data.Room
+import com.baijiu.shuyin.data.SupabaseRepository
+import com.baijiu.shuyin.ui.ChatScreen
+import com.baijiu.shuyin.ui.HomeScreen
+import com.baijiu.shuyin.ui.PlayerScreen
+import com.baijiu.shuyin.ui.theme.ShuyinTheme
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private lateinit var prefs: LocalPrefs
+    private lateinit var repo: SupabaseRepository
+
+    private var incomingShareUrl = mutableStateOf<String?>(null)
+    private var clipboardDouyinUrl = mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        prefs = LocalPrefs(applicationContext)
+        repo = SupabaseRepository(prefs)
+
+        handleShareIntent(intent)
+
+        setContent {
+            ShuyinTheme {
+                ShuyinRoot(
+                    prefs = prefs,
+                    repo = repo,
+                    incomingShareUrl = incomingShareUrl.value,
+                    clipboardDouyinUrl = clipboardDouyinUrl.value,
+                    onClearIncomingShare = { incomingShareUrl.value = null },
+                    onDismissClipboard = { url ->
+                        prefs.setLastIgnoredClipboard(url)
+                        clipboardDouyinUrl.value = null
+                    },
+                    onRequestShareUrl = { url ->
+                        incomingShareUrl.value = url
+                    },
+                    onToast = { msg ->
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            checkClipboardForDouyin()
+        }
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val url = DouyinLinkDetector.extractUrl(sharedText)
+            if (url != null) {
+                incomingShareUrl.value = url
+            }
+        }
+    }
+
+    private fun checkClipboardForDouyin() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val clip = cm.primaryClip ?: return
+        if (clip.itemCount <= 0) return
+        val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
+        val url = DouyinLinkDetector.extractUrl(text) ?: return
+        if (url != prefs.getLastIgnoredClipboard()) {
+            clipboardDouyinUrl.value = url
+        }
+    }
+}
+
+@Composable
+private fun ShuyinRoot(
+    prefs: LocalPrefs,
+    repo: SupabaseRepository,
+    incomingShareUrl: String?,
+    clipboardDouyinUrl: String?,
+    onClearIncomingShare: () -> Unit,
+    onDismissClipboard: (String) -> Unit,
+    onRequestShareUrl: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var rooms by remember { mutableStateOf(prefs.getSavedRooms()) }
+    var activeRoom by remember { mutableStateOf<Room?>(null) }
+    var activePlayerMeta by remember { mutableStateOf<DouyinMeta?>(null) }
+
+    BackHandler(enabled = activePlayerMeta != null || activeRoom != null) {
+        if (activePlayerMeta != null) {
+            activePlayerMeta = null
+        } else if (activeRoom != null) {
+            activeRoom = null
+        }
+    }
+
+    when {
+        activePlayerMeta != null -> {
+            PlayerScreen(
+                initialMeta = activePlayerMeta!!,
+                repo = repo,
+                onBack = { activePlayerMeta = null }
+            )
+        }
+
+        activeRoom != null -> {
+            ChatScreen(
+                room = activeRoom!!,
+                mySenderId = prefs.getSenderId(),
+                repo = repo,
+                onOpenPlayer = { activePlayerMeta = it },
+                onBack = { activeRoom = null }
+            )
+        }
+
+        else -> {
+            HomeScreen(
+                prefs = prefs,
+                repo = repo,
+                rooms = rooms,
+                clipboardDouyinUrl = clipboardDouyinUrl,
+                onRoomsChanged = { rooms = prefs.getSavedRooms() },
+                onOpenRoom = { activeRoom = it },
+                onOpenPlayer = { activePlayerMeta = it },
+                onShareClipboardUrl = { onRequestShareUrl(it) },
+                onDismissClipboard = onDismissClipboard
+            )
+        }
+    }
+
+    // 接收来自抖音「分享 → 更多 → 鼠音」或剪贴板转发的投递弹窗
+    if (!incomingShareUrl.isNullOrBlank()) {
+        var selectedRoomId by remember(incomingShareUrl, rooms) {
+            mutableStateOf(activeRoom?.id ?: rooms.firstOrNull()?.id)
+        }
+        var noteInput by remember(incomingShareUrl) { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!busy) onClearIncomingShare() },
+            title = { Text("投递到鼠音") },
+            text = {
+                Column {
+                    Text(
+                        text = incomingShareUrl,
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    if (rooms.isEmpty()) {
+                        Text("你尚未加入任何频道，可直接点击「自己播放」观看。", fontSize = 13.sp)
+                    } else {
+                        Text("选择目标频道：", fontSize = 13.sp)
+                        rooms.forEach { r ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedRoomId = r.id }
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                RadioButton(
+                                    selected = selectedRoomId == r.id,
+                                    onClick = { selectedRoomId = r.id }
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(r.name, fontSize = 14.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = noteInput,
+                            onValueChange = { noteInput = it },
+                            label = { Text("附带一句留言（可选）") },
+                            placeholder = { Text("例如：快看第15秒哈哈") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (rooms.isNotEmpty() && selectedRoomId != null) {
+                    Button(
+                        enabled = !busy,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                val targetRoom = rooms.first { it.id == selectedRoomId }
+                                repo.sendDouyinMessage(
+                                    roomId = targetRoom.id,
+                                    urlOrText = incomingShareUrl,
+                                    note = noteInput
+                                ).onSuccess {
+                                    onToast("已投递到「${targetRoom.name}」")
+                                    onDismissClipboard(incomingShareUrl)
+                                    onClearIncomingShare()
+                                    activeRoom = targetRoom
+                                }.onFailure {
+                                    onToast(it.message ?: "投递失败")
+                                }
+                                busy = false
+                            }
+                        }
+                    ) {
+                        Text(if (busy) "解析投递中..." else "一键投递")
+                    }
+                }
+            },
+            dismissButton = {
+                Row {
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                repo.parseDouyin(urlOrText = incomingShareUrl)
+                                    .onSuccess { meta ->
+                                        onDismissClipboard(incomingShareUrl)
+                                        onClearIncomingShare()
+                                        activePlayerMeta = meta
+                                    }
+                                    .onFailure {
+                                        onToast(it.message ?: "解析失败")
+                                    }
+                                busy = false
+                            }
+                        }
+                    ) {
+                        Text("自己播放")
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    TextButton(enabled = !busy, onClick = { onClearIncomingShare() }) {
+                        Text("取消")
+                    }
+                }
+            }
+        )
+    }
+}

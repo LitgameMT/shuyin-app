@@ -1,0 +1,8 @@
+# 鼠音 (Shuyin) Supabase 本地与部署配置
+project_id = "shuyin-app"
+
+[functions.parse-douyin]
+verify_jwt = false
+
+[functions.health]
+verify_jwt = false

@@ -1,0 +1,19 @@
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.iml
+.idea/
+*.jks
+*.keystore
+
+# Node / Deno / Supabase
+node_modules/
+.env
+.env.local
+supabase/.temp/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,375 @@
+package com.baijiu.shuyin.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.io.ByteArrayOutputStream
+import java.net.URLEncoder
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+class SupabaseRepository(private val prefs: LocalPrefs) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = false
+    }
+
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    private fun requireConfig(): Pair<String, String> {
+        val url = prefs.getSupabaseUrl()
+        val key = prefs.getSupabaseAnonKey()
+        if (!url.startsWith("http") || key.isBlank()) {
+            throw IllegalStateException("请先在右上角「设置」中填入 Supabase URL 和 Anon Key")
+        }
+        return url to key
+    }
+
+    private fun baseRequest(fullUrl: String, key: String): Request.Builder {
+        val builder = Request.Builder()
+            .url(fullUrl)
+            .header("apikey", key)
+        // 仅当 key 为 JWT 格式 (eyJ...) 时附带 Bearer 头，兼容新版 sb_publishable_ Key
+        if (key.startsWith("eyJ")) {
+            builder.header("Authorization", "Bearer $key")
+        }
+        return builder
+    }
+
+    suspend fun joinRoomByCode(codeRaw: String): Result<Room> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (baseUrl, key) = requireConfig()
+            val code = codeRaw.trim().lowercase()
+            require(code.length in 2..32) { "房间暗号需为 2~32 位字符" }
+
+            val encoded = URLEncoder.encode(code, "UTF-8")
+            val req = baseRequest("$baseUrl/rest/v1/rooms?code=eq.$encoded&select=*", key)
+                .get()
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException("查询频道失败(${resp.code}): $body")
+                val list = json.decodeFromString<List<Room>>(body)
+                val room = list.firstOrNull()
+                    ?: throw IllegalStateException("未找到暗号为「$code」的频道，请确认暗号或先创建频道")
+                prefs.saveRoom(room)
+                room
+            }
+        }
+    }
+
+    @Serializable
+    private data class CreateRoomPayload(
+        val code: String,
+        val name: String,
+        val created_by: String
+    )
+
+    suspend fun createRoom(codeRaw: String, nameRaw: String): Result<Room> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (baseUrl, key) = requireConfig()
+            val code = codeRaw.trim().lowercase()
+            val name = nameRaw.trim().ifEmpty { "频道 $code" }
+            require(code.length in 2..32) { "房间暗号需为 2~32 位字符" }
+
+            val payload = CreateRoomPayload(
+                code = code,
+                name = name,
+                created_by = prefs.getNickname().ifBlank { "匿名" }
+            )
+            val req = baseRequest("$baseUrl/rest/v1/rooms", key)
+                .header("Prefer", "return=representation")
+                .post(json.encodeToString(payload).toRequestBody(jsonMedia))
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.code == 409) {
+                    throw IllegalStateException("暗号「$code」已被占用，你可以直接点「加入频道」或换一个暗号")
+                }
+                if (!resp.isSuccessful) throw IllegalStateException("创建频道失败(${resp.code}): $body")
+                val created = json.decodeFromString<List<Room>>(body).first()
+                prefs.saveRoom(created)
+                created
+            }
+        }
+    }
+
+    suspend fun fetchMessages(roomId: String, limit: Int = 80): Result<List<ChatMessage>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (baseUrl, key) = requireConfig()
+                val req = baseRequest(
+                    "$baseUrl/rest/v1/messages?room_id=eq.$roomId&order=created_at.asc&limit=$limit",
+                    key
+                ).get().build()
+
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IllegalStateException("拉取消息失败(${resp.code}): $body")
+                    json.decodeFromString<List<ChatMessage>>(body)
+                }
+            }
+        }
+
+    @Serializable
+    private data class SendMessagePayload(
+        val room_id: String,
+        val sender_id: String,
+        val sender_name: String,
+        val msg_type: String,
+        val content: String? = null,
+        val image_url: String? = null,
+        val douyin_meta: DouyinMeta? = null
+    )
+
+    suspend fun sendTextMessage(roomId: String, text: String): Result<ChatMessage> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (baseUrl, key) = requireConfig()
+                val payload = SendMessagePayload(
+                    room_id = roomId,
+                    sender_id = prefs.getSenderId(),
+                    sender_name = prefs.getNickname().ifBlank { "匿名" },
+                    msg_type = "text",
+                    content = text.trim()
+                )
+                postMessage(baseUrl, key, payload)
+            }
+        }
+
+    suspend fun uploadImageAndSend(
+        context: Context,
+        roomId: String,
+        imageUri: Uri
+    ): Result<ChatMessage> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (baseUrl, key) = requireConfig()
+            val jpegBytes = compressImageUri(context, imageUri)
+            val filePath = "$roomId/${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg"
+
+            val uploadReq = baseRequest("$baseUrl/storage/v1/object/chat-images/$filePath", key)
+                .header("x-upsert", "true")
+                .post(jpegBytes.toRequestBody("image/jpeg".toMediaType()))
+                .build()
+
+            httpClient.newCall(uploadReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException("图片上传失败(${resp.code}): $body")
+            }
+
+            val publicUrl = "$baseUrl/storage/v1/object/public/chat-images/$filePath"
+            val payload = SendMessagePayload(
+                room_id = roomId,
+                sender_id = prefs.getSenderId(),
+                sender_name = prefs.getNickname().ifBlank { "匿名" },
+                msg_type = "image",
+                image_url = publicUrl
+            )
+            postMessage(baseUrl, key, payload)
+        }
+    }
+
+    @Serializable
+    private data class ParseDouyinRequest(
+        val url: String = "",
+        val aweme_id: String = ""
+    )
+
+    suspend fun parseDouyin(urlOrText: String = "", awemeId: String = ""): Result<DouyinMeta> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (baseUrl, key) = requireConfig()
+                val payload = ParseDouyinRequest(url = urlOrText, aweme_id = awemeId)
+                val req = baseRequest("$baseUrl/functions/v1/parse-douyin", key)
+                    .post(json.encodeToString(payload).toRequestBody(jsonMedia))
+                    .build()
+
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    val parsed = runCatching {
+                        json.decodeFromString<ParseDouyinResponse>(body)
+                    }.getOrNull()
+
+                    if (!resp.isSuccessful || parsed == null || !parsed.ok || parsed.data == null) {
+                        val errMsg = parsed?.error ?: "抖音解析服务异常(${resp.code})"
+                        throw IllegalStateException(errMsg)
+                    }
+                    parsed.data
+                }
+            }
+        }
+
+    suspend fun sendDouyinMessage(
+        roomId: String,
+        urlOrText: String,
+        note: String? = null
+    ): Result<ChatMessage> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (baseUrl, key) = requireConfig()
+            val meta = parseDouyin(urlOrText = urlOrText).getOrThrow()
+            val payload = SendMessagePayload(
+                room_id = roomId,
+                sender_id = prefs.getSenderId(),
+                sender_name = prefs.getNickname().ifBlank { "匿名" },
+                msg_type = "douyin",
+                content = note?.trim()?.takeIf { it.isNotEmpty() },
+                douyin_meta = meta
+            )
+            postMessage(baseUrl, key, payload)
+        }
+    }
+
+    private fun postMessage(
+        baseUrl: String,
+        key: String,
+        payload: SendMessagePayload
+    ): ChatMessage {
+        val req = baseRequest("$baseUrl/rest/v1/messages", key)
+            .header("Prefer", "return=representation")
+            .post(json.encodeToString(payload).toRequestBody(jsonMedia))
+            .build()
+
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IllegalStateException("发送失败(${resp.code}): $body")
+            return json.decodeFromString<List<ChatMessage>>(body).first()
+        }
+    }
+
+    private fun compressImageUri(context: Context, uri: Uri): ByteArray {
+        val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("无法读取所选图片")
+        val original = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+            ?: throw IllegalStateException("不支持的图片格式")
+
+        val maxSide = 1280
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(original.width, original.height))
+        val target = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                original,
+                (original.width * scale).toInt().coerceAtLeast(1),
+                (original.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            original
+        }
+
+        val out = ByteArrayOutputStream()
+        target.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        if (target !== original) target.recycle()
+        original.recycle()
+        return out.toByteArray()
+    }
+
+    /**
+     * 轻量 Supabase Realtime WebSocket 订阅（前台实时收消息，退出聊天页立即关闭，零后台常驻）
+     */
+    fun subscribeRoomMessages(
+        roomId: String,
+        scope: CoroutineScope,
+        onNewMessage: (ChatMessage) -> Unit
+    ): () -> Unit {
+        val config = runCatching { requireConfig() }.getOrNull() ?: return {}
+        val (baseUrl, key) = config
+        val wsUrl = baseUrl
+            .replaceFirst("https://", "wss://")
+            .replaceFirst("http://", "ws://") +
+            "/realtime/v1/websocket?apikey=$key&vsn=1.0.0"
+
+        var heartbeatJob: Job? = null
+        val topic = "realtime:public:messages:room_id=eq.$roomId"
+
+        val ws = httpClient.newWebSocket(
+            Request.Builder().url(wsUrl).build(),
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    val joinMsg = """
+                        {
+                          "topic": "$topic",
+                          "event": "phx_join",
+                          "payload": {
+                            "config": {
+                              "postgres_changes": [
+                                {
+                                  "event": "INSERT",
+                                  "schema": "public",
+                                  "table": "messages",
+                                  "filter": "room_id=eq.$roomId"
+                                }
+                              ]
+                            }
+                          },
+                          "ref": "1"
+                        }
+                    """.trimIndent()
+                    webSocket.send(joinMsg)
+
+                    heartbeatJob = scope.launch(Dispatchers.IO) {
+                        var ref = 2
+                        while (isActive) {
+                            delay(25_000)
+                            val hb = """{"topic":"phoenix","event":"heartbeat","payload":{},"ref":"${ref++}"}"""
+                            webSocket.send(hb)
+                        }
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    runCatching {
+                        val root = json.parseToJsonElement(text).jsonObject
+                        val event = root["event"]?.jsonPrimitive?.content ?: return
+                        if (event != "postgres_changes") return
+                        val payload = root["payload"]?.jsonObject ?: return
+                        val dataObj = payload["data"]?.jsonObject ?: return
+                        val recordEl = dataObj["record"] ?: return
+                        val msg = json.decodeFromJsonElement(ChatMessage.serializer(), recordEl)
+                        onNewMessage(msg)
+                    }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    heartbeatJob?.cancel()
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    heartbeatJob?.cancel()
+                }
+            }
+        )
+
+        return {
+            heartbeatJob?.cancel()
+            ws.close(1000, "leave_room")
+        }
+    }
+}
