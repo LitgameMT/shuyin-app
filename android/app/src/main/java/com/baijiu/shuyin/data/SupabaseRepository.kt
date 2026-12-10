@@ -1,9 +1,14 @@
 package com.baijiu.shuyin.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,6 +37,23 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
+    }
+
+    // 频道会话内存缓存：避免返回频道或切回频道时白屏转圈
+    private val roomMessagesCache = ConcurrentHashMap<String, List<ChatMessage>>()
+
+    fun getCachedMessages(roomId: String): List<ChatMessage> = roomMessagesCache[roomId].orEmpty()
+
+    fun updateCachedMessages(roomId: String, list: List<ChatMessage>) {
+        roomMessagesCache[roomId] = list
+    }
+
+    fun appendCachedMessage(roomId: String, msg: ChatMessage): List<ChatMessage> {
+        val current = roomMessagesCache[roomId].orEmpty()
+        if (current.any { it.id == msg.id }) return current
+        val next = current + msg
+        roomMessagesCache[roomId] = next
+        return next
     }
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -300,7 +322,9 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 httpClient.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) throw IllegalStateException("拉取消息失败(${resp.code}): $body")
-                    json.decodeFromString<List<ChatMessage>>(body)
+                    val list = json.decodeFromString<List<ChatMessage>>(body)
+                    roomMessagesCache[roomId] = list
+                    list
                 }
             }
         }
@@ -313,10 +337,15 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
         val msg_type: String,
         val content: String? = null,
         val image_url: String? = null,
-        val douyin_meta: DouyinMeta? = null
+        val douyin_meta: DouyinMeta? = null,
+        val reply_to: ReplyMeta? = null
     )
 
-    suspend fun sendTextMessage(roomId: String, text: String): Result<ChatMessage> =
+    suspend fun sendTextMessage(
+        roomId: String,
+        text: String,
+        replyTo: ReplyMeta? = null
+    ): Result<ChatMessage> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val (baseUrl, key) = requireConfig()
@@ -325,7 +354,8 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                     sender_id = prefs.getSenderId(),
                     sender_name = prefs.getNickname().ifBlank { "匿名" },
                     msg_type = "text",
-                    content = text.trim()
+                    content = text.trim(),
+                    reply_to = replyTo
                 )
                 postMessage(baseUrl, key, payload)
             }
@@ -334,7 +364,8 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
     suspend fun uploadImageAndSend(
         context: Context,
         roomId: String,
-        imageUri: Uri
+        imageUri: Uri,
+        replyTo: ReplyMeta? = null
     ): Result<ChatMessage> = withContext(Dispatchers.IO) {
         runCatching {
             val (baseUrl, key) = requireConfig()
@@ -357,7 +388,8 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 sender_id = prefs.getSenderId(),
                 sender_name = prefs.getNickname().ifBlank { "匿名" },
                 msg_type = "image",
-                image_url = publicUrl
+                image_url = publicUrl,
+                reply_to = replyTo
             )
             postMessage(baseUrl, key, payload)
         }
@@ -425,7 +457,8 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
     suspend fun sendDouyinMessage(
         roomId: String,
         urlOrText: String,
-        note: String? = null
+        note: String? = null,
+        replyTo: ReplyMeta? = null
     ): Result<ChatMessage> = withContext(Dispatchers.IO) {
         runCatching {
             val (baseUrl, key) = requireConfig()
@@ -436,11 +469,48 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 sender_name = prefs.getNickname().ifBlank { "匿名" },
                 msg_type = "douyin",
                 content = note?.trim()?.takeIf { it.isNotEmpty() },
-                douyin_meta = meta
+                douyin_meta = meta,
+                reply_to = replyTo
             )
             postMessage(baseUrl, key, payload)
         }
     }
+
+    suspend fun saveImageToGallery(context: Context, imageUrl: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(imageUrl)
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1"
+                    )
+                    .build()
+                val bytes = httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("下载图片失败(${resp.code})")
+                    resp.body?.bytes() ?: throw IllegalStateException("图片内容为空")
+                }
+                val fileName = "shuyin_${System.currentTimeMillis()}.jpg"
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Shuyin")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("无法写入系统相册")
+                resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw IllegalStateException("无法打开相册输出流")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                }
+            }
+        }
 
     private fun postMessage(
         baseUrl: String,

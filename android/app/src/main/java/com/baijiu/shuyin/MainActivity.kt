@@ -10,9 +10,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -38,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.baijiu.shuyin.data.DouyinLinkDetector
 import com.baijiu.shuyin.data.DouyinMeta
 import com.baijiu.shuyin.data.LocalPrefs
+import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.Room
 import com.baijiu.shuyin.data.SupabaseRepository
 import com.baijiu.shuyin.ui.ChatScreen
@@ -133,26 +136,18 @@ private fun ShuyinRoot(
     val scope = rememberCoroutineScope()
     var rooms by remember { mutableStateOf(prefs.getSavedRooms()) }
     var activeRoom by remember { mutableStateOf<Room?>(null) }
-    var activePlayerMeta by remember { mutableStateOf<DouyinMeta?>(null) }
+    var activePlaylist by remember { mutableStateOf<PlayerPlaylist?>(null) }
 
-    BackHandler(enabled = activePlayerMeta != null || activeRoom != null) {
-        if (activePlayerMeta != null) {
-            activePlayerMeta = null
+    BackHandler(enabled = activePlaylist != null || activeRoom != null) {
+        if (activePlaylist != null) {
+            activePlaylist = null
         } else if (activeRoom != null) {
             activeRoom = null
         }
     }
 
-    when {
-        activePlayerMeta != null -> {
-            PlayerScreen(
-                initialMeta = activePlayerMeta!!,
-                repo = repo,
-                onBack = { activePlayerMeta = null }
-            )
-        }
-
-        activeRoom != null -> {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (activeRoom != null) {
             ChatScreen(
                 room = activeRoom!!,
                 mySenderId = prefs.getSenderId(),
@@ -161,12 +156,10 @@ private fun ShuyinRoot(
                     activeRoom = updated
                     rooms = prefs.getSavedRooms()
                 },
-                onOpenPlayer = { activePlayerMeta = it },
+                onOpenPlaylist = { playlist -> activePlaylist = playlist },
                 onBack = { activeRoom = null }
             )
-        }
-
-        else -> {
+        } else {
             HomeScreen(
                 prefs = prefs,
                 repo = repo,
@@ -174,9 +167,18 @@ private fun ShuyinRoot(
                 clipboardDouyinUrl = clipboardDouyinUrl,
                 onRoomsChanged = { rooms = prefs.getSavedRooms() },
                 onOpenRoom = { activeRoom = it },
-                onOpenPlayer = { activePlayerMeta = it },
+                onOpenPlayer = { meta -> activePlaylist = PlayerPlaylist(listOf(meta), 0) },
                 onShareClipboardUrl = { onRequestShareUrl(it) },
                 onDismissClipboard = onDismissClipboard
+            )
+        }
+
+        // 播放器作为全屏叠加层覆盖在聊天页上方，返回时 ChatScreen 零销毁零重载
+        if (activePlaylist != null) {
+            PlayerScreen(
+                playlist = activePlaylist!!,
+                repo = repo,
+                onBack = { activePlaylist = null }
             )
         }
     }
@@ -272,7 +274,7 @@ private fun ShuyinRoot(
                                     .onSuccess { meta ->
                                         onDismissClipboard(incomingShareUrl)
                                         onClearIncomingShare()
-                                        activePlayerMeta = meta
+                                        activePlaylist = PlayerPlaylist(listOf(meta), 0)
                                     }
                                     .onFailure {
                                         onToast(it.message ?: "解析失败")

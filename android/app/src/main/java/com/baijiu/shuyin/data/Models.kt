@@ -52,6 +52,14 @@ data class DouyinMeta(
 }
 
 @Serializable
+data class ReplyMeta(
+    val id: String = "",
+    @SerialName("sender_name") val senderName: String = "",
+    @SerialName("msg_type") val msgType: String = "text",
+    val preview: String = ""
+)
+
+@Serializable
 data class ChatMessage(
     val id: String = "",
     @SerialName("room_id") val roomId: String = "",
@@ -61,7 +69,27 @@ data class ChatMessage(
     val content: String? = null,
     @SerialName("image_url") val imageUrl: String? = null,
     @SerialName("douyin_meta") val douyinMeta: DouyinMeta? = null,
+    @SerialName("reply_to") val replyTo: ReplyMeta? = null,
     @SerialName("created_at") val createdAt: String = ""
+) {
+    fun toReplyMeta(): ReplyMeta {
+        val text = when (msgType) {
+            "douyin" -> "[视频] " + (douyinMeta?.title?.take(36) ?: "抖音作品")
+            "image" -> "[图片]"
+            else -> content.orEmpty().take(50)
+        }
+        return ReplyMeta(
+            id = id,
+            senderName = senderName.ifBlank { "匿名" },
+            msgType = msgType,
+            preview = text
+        )
+    }
+}
+
+data class PlayerPlaylist(
+    val items: List<DouyinMeta>,
+    val initialIndex: Int = 0
 )
 
 @Serializable

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,6 +82,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -97,6 +100,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.baijiu.shuyin.data.DouyinComment
 import com.baijiu.shuyin.data.DouyinMeta
+import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.SupabaseRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -106,43 +110,107 @@ private const val DEFAULT_MOBILE_UA =
 
 @Composable
 fun PlayerScreen(
-    initialMeta: DouyinMeta,
+    playlist: PlayerPlaylist,
     repo: SupabaseRepository,
     onBack: () -> Unit
 ) {
-    var meta by remember(initialMeta) { mutableStateOf(initialMeta) }
-    var showComments by remember { mutableStateOf(false) }
-
-    if (meta.isGallery) {
-        GalleryPlayerScreen(
-            meta = meta,
-            repo = repo,
-            onOpenComments = { showComments = true },
-            onBack = onBack
-        )
-    } else {
-        VideoPlayerScreen(
-            meta = meta,
-            repo = repo,
-            onMetaRefreshed = { meta = it },
-            onOpenComments = { showComments = true },
-            onBack = onBack
-        )
+    val items = remember(playlist) {
+        mutableStateListOf<DouyinMeta>().apply { addAll(playlist.items) }
     }
+    if (items.isEmpty()) return
 
-    if (showComments) {
-        CommentsBottomSheet(
-            meta = meta,
-            repo = repo,
-            onDismiss = { showComments = false }
+    val safeInit = playlist.initialIndex.coerceIn(0, items.lastIndex)
+    val pagerState = rememberPagerState(initialPage = safeInit) { items.size }
+    var commentsTarget by remember { mutableStateOf<DouyinMeta?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        VerticalPager(
+            state = pagerState,
+            beyondViewportPageCount = 0,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val currentMeta = items[page]
+            val isActive = pagerState.settledPage == page
+            val indexBadge = if (items.size > 1) "${page + 1} / ${items.size}" else ""
+
+            if (currentMeta.isGallery) {
+                GalleryPlayerPage(
+                    meta = currentMeta,
+                    isActive = isActive,
+                    indexBadge = indexBadge,
+                    repo = repo,
+                    onOpenComments = { commentsTarget = currentMeta },
+                    onBack = onBack
+                )
+            } else {
+                VideoPlayerPage(
+                    meta = currentMeta,
+                    isActive = isActive,
+                    indexBadge = indexBadge,
+                    repo = repo,
+                    onMetaRefreshed = { refreshed -> items[page] = refreshed },
+                    onOpenComments = { commentsTarget = currentMeta },
+                    onBack = onBack
+                )
+            }
+        }
+
+        if (commentsTarget != null) {
+            CommentsBottomSheet(
+                meta = commentsTarget!!,
+                repo = repo,
+                onDismiss = { commentsTarget = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DouyinAvatar(
+    url: String,
+    name: String,
+    size: Dp
+) {
+    val context = LocalContext.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color(0xFF2D5A4C))
+    ) {
+        Text(
+            text = name.take(1).ifBlank { "鼠" },
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = (size.value * 0.4f).sp
         )
+        if (url.isNotBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(url)
+                    .addHeader("User-Agent", DEFAULT_MOBILE_UA)
+                    .addHeader("Referer", "https://www.douyin.com/")
+                    .crossfade(true)
+                    .build(),
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun VideoPlayerScreen(
+private fun VideoPlayerPage(
     meta: DouyinMeta,
+    isActive: Boolean,
+    indexBadge: String,
     repo: SupabaseRepository,
     onMetaRefreshed: (DouyinMeta) -> Unit,
     onOpenComments: () -> Unit,
@@ -154,7 +222,7 @@ private fun VideoPlayerScreen(
 
     var showOverlay by remember { mutableStateOf(true) }
     var expandDesc by remember { mutableStateOf(false) }
-    var isPlaying by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(isActive) }
     var isBuffering by remember { mutableStateOf(true) }
     var currentPosition by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(meta.durationMs.coerceAtLeast(1L)) }
@@ -187,12 +255,23 @@ private fun VideoPlayerScreen(
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_ONE
-                playWhenReady = true
+                playWhenReady = isActive
                 if (meta.playUrl.isNotBlank()) {
                     setMediaItem(MediaItem.fromUri(meta.playUrl))
                     prepare()
                 }
             }
+    }
+
+    // 上下滑动切换时，仅当前页播放，非当前页立即暂停防止串音
+    LaunchedEffect(isActive, exoPlayer) {
+        if (isActive) {
+            exoPlayer.playWhenReady = true
+            exoPlayer.play()
+        } else {
+            exoPlayer.playWhenReady = false
+            exoPlayer.pause()
+        }
     }
 
     DisposableEffect(exoPlayer) {
@@ -234,8 +313,8 @@ private fun VideoPlayerScreen(
         }
     }
 
-    LaunchedEffect(exoPlayer) {
-        while (true) {
+    LaunchedEffect(exoPlayer, isActive) {
+        while (isActive) {
             if (!isDraggingSlider) {
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val dur = exoPlayer.duration.takeIf { it > 0 } ?: duration
@@ -260,7 +339,6 @@ private fun VideoPlayerScreen(
                 )
             }
     ) {
-        // 视频主体画布
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -306,7 +384,6 @@ private fun VideoPlayerScreen(
             }
         }
 
-        // 暂停时居中播放三角
         if (!isPlaying && !isBuffering && errorMessage == null) {
             Surface(
                 shape = CircleShape,
@@ -326,7 +403,6 @@ private fun VideoPlayerScreen(
             }
         }
 
-        // B 站沉浸式覆盖层
         AnimatedVisibility(
             visible = showOverlay,
             enter = fadeIn(),
@@ -334,7 +410,7 @@ private fun VideoPlayerScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // 顶部极简返回栏
+                // 顶部返回 + 频道视频序号 + 刷新直链
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -353,6 +429,19 @@ private fun VideoPlayerScreen(
                             tint = Color.White
                         )
                     }
+                    if (indexBadge.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.Black.copy(alpha = 0.45f)
+                        ) {
+                            Text(
+                                text = "上下滑切换 · $indexBadge",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             isBuffering = true
@@ -360,7 +449,7 @@ private fun VideoPlayerScreen(
                                 repo.parseDouyin(urlOrText = meta.rawUrl, awemeId = meta.awemeId)
                                     .onSuccess {
                                         onMetaRefreshed(it)
-                                        Toast.makeText(context, "已刷新最新直链", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "已刷新最新直链与统计", Toast.LENGTH_SHORT).show()
                                     }
                                     .onFailure {
                                         isBuffering = false
@@ -373,7 +462,7 @@ private fun VideoPlayerScreen(
                     }
                 }
 
-                // 底部渐变 + B 站排布（左下作者/简介 + 右侧竖排统计交互 + 最底进度条与控制栏）
+                // 底部渐变 + B 站风格排布
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -383,7 +472,7 @@ private fun VideoPlayerScreen(
                                 listOf(
                                     Color.Transparent,
                                     Color.Black.copy(alpha = 0.45f),
-                                    Color.Black.copy(alpha = 0.82f)
+                                    Color.Black.copy(alpha = 0.84f)
                                 )
                             )
                         )
@@ -395,43 +484,18 @@ private fun VideoPlayerScreen(
                             .padding(start = 14.dp, end = 10.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        // 左下：头像 + 作者名 + 发布时间 + 可展开标题/简介
+                        // 左下：作者圆形头像 + 昵称 + 发布时间 + 可展开简介
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(end = 12.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (meta.authorAvatar.isNotBlank()) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(meta.authorAvatar)
-                                            .addHeader("User-Agent", DEFAULT_MOBILE_UA)
-                                            .crossfade(true)
-                                            .build(),
-                                        contentDescription = meta.author,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF2D5A4C))
-                                    )
-                                } else {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color(0xFF2D5A4C),
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = meta.author.take(1).ifBlank { "鼠" },
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 16.sp
-                                            )
-                                        }
-                                    }
-                                }
+                                DouyinAvatar(
+                                    url = meta.authorAvatar,
+                                    name = meta.author,
+                                    size = 40.dp
+                                )
                                 Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text(
@@ -476,7 +540,7 @@ private fun VideoPlayerScreen(
                             }
                         }
 
-                        // 右侧竖排 B 站风格统计交互列
+                        // 右侧竖排统计与评论交互列
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -513,7 +577,6 @@ private fun VideoPlayerScreen(
                         }
                     }
 
-                    // 贴底细进度条
                     Slider(
                         value = sliderPosition,
                         onValueChange = {
@@ -536,7 +599,6 @@ private fun VideoPlayerScreen(
                             .padding(horizontal = 10.dp)
                     )
 
-                    // 最底极简控制栏（播放/时长 + 倍速 + 横竖屏）
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -627,8 +689,10 @@ private fun BiliActionIcon(
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun GalleryPlayerScreen(
+private fun GalleryPlayerPage(
     meta: DouyinMeta,
+    isActive: Boolean,
+    indexBadge: String,
     repo: SupabaseRepository,
     onOpenComments: () -> Unit,
     onBack: () -> Unit
@@ -650,10 +714,22 @@ private fun GalleryPlayerScreen(
                 .build()
                 .apply {
                     repeatMode = Player.REPEAT_MODE_ONE
-                    playWhenReady = true
+                    playWhenReady = isActive
                     setMediaItem(MediaItem.fromUri(meta.musicUrl))
                     prepare()
                 }
+        }
+    }
+
+    LaunchedEffect(isActive, bgmPlayer) {
+        bgmPlayer?.let {
+            if (isActive) {
+                it.playWhenReady = true
+                it.play()
+            } else {
+                it.playWhenReady = false
+                it.pause()
+            }
         }
     }
 
@@ -675,6 +751,7 @@ private fun GalleryPlayerScreen(
                 model = ImageRequest.Builder(context)
                     .data(imgUrl)
                     .addHeader("User-Agent", DEFAULT_MOBILE_UA)
+                    .addHeader("Referer", "https://www.douyin.com/")
                     .crossfade(true)
                     .build(),
                 contentDescription = "图集第 ${page + 1} 张",
@@ -683,7 +760,6 @@ private fun GalleryPlayerScreen(
             )
         }
 
-        // 顶部返回 + 页码 + 音乐开关
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -699,10 +775,15 @@ private fun GalleryPlayerScreen(
                 shape = RoundedCornerShape(16.dp),
                 color = Color.Black.copy(alpha = 0.55f)
             ) {
+                val txt = if (indexBadge.isNotBlank()) {
+                    "图 ${pagerState.currentPage + 1}/${meta.images.size} · 作品 $indexBadge"
+                } else {
+                    "${pagerState.currentPage + 1} / ${meta.images.size}"
+                }
                 Text(
-                    text = "${pagerState.currentPage + 1} / ${meta.images.size}",
+                    text = txt,
                     color = Color.White,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                 )
             }
@@ -724,7 +805,6 @@ private fun GalleryPlayerScreen(
             }
         }
 
-        // 底部同样采用 B 站风格左下作者简介 + 右侧统计交互列
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -743,21 +823,8 @@ private fun GalleryPlayerScreen(
                     .clickable { expandDesc = !expandDesc }
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (meta.authorAvatar.isNotBlank()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(meta.authorAvatar)
-                                .addHeader("User-Agent", DEFAULT_MOBILE_UA)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = meta.author,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                    }
+                    DouyinAvatar(url = meta.authorAvatar, name = meta.author, size = 38.dp)
+                    Spacer(Modifier.width(10.dp))
                     Column {
                         Text(
                             text = meta.author.ifBlank { "未知作者" },
@@ -844,7 +911,7 @@ private fun CommentsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.68f)
+                .fillMaxHeight(0.7f)
                 .navigationBarsPadding()
         ) {
             Text(
@@ -882,53 +949,60 @@ private fun CommentsBottomSheet(
 
                 else -> {
                     LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(comments, key = { it.cid.ifBlank { it.text + it.nickname } }) { c ->
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = c.nickname,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF2D5A4C)
-                                    )
-                                    Text(
-                                        text = "赞 ${c.diggCount}",
-                                        fontSize = 12.sp,
-                                        color = Color(0xFF5A6660)
-                                    )
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = c.text,
-                                    fontSize = 14.sp,
-                                    color = Color(0xFF1B1F1D),
-                                    lineHeight = 20.sp
-                                )
-                                if (c.ipLabel.isNotBlank() || c.replyTotal > 0) {
-                                    Spacer(Modifier.height(4.dp))
-                                    val metaLine = buildString {
-                                        if (c.ipLabel.isNotBlank()) append("IP：${c.ipLabel}")
-                                        if (c.replyTotal > 0) {
-                                            if (isNotEmpty()) append(" · ")
-                                            append("${c.replyTotal} 条回复")
-                                        }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                DouyinAvatar(url = c.avatar, name = c.nickname, size = 32.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = c.nickname,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF2D5A4C)
+                                        )
+                                        Text(
+                                            text = "赞 ${c.diggCount}",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF5A6660)
+                                        )
                                     }
+                                    Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = metaLine,
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF7A857F)
+                                        text = c.text,
+                                        fontSize = 14.sp,
+                                        color = Color(0xFF1B1F1D),
+                                        lineHeight = 20.sp
                                     )
+                                    if (c.ipLabel.isNotBlank() || c.replyTotal > 0) {
+                                        Spacer(Modifier.height(4.dp))
+                                        val metaLine = buildString {
+                                            if (c.ipLabel.isNotBlank()) append("IP：${c.ipLabel}")
+                                            if (c.replyTotal > 0) {
+                                                if (isNotEmpty()) append(" · ")
+                                                append("${c.replyTotal} 条回复")
+                                            }
+                                        }
+                                        Text(
+                                            text = metaLine,
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF7A857F)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    HorizontalDivider(color = Color(0xFFE5EAE5))
                                 }
-                                Spacer(Modifier.height(10.dp))
-                                HorizontalDivider(color = Color(0xFFE5EAE5))
                             }
                         }
                     }
