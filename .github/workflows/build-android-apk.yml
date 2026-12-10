@@ -27,11 +27,22 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Decode Release Keystore
+        working-directory: android
+        env:
+          SHUYIN_KEYSTORE_BASE64: ${{ secrets.SHUYIN_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$SHUYIN_KEYSTORE_BASE64" ]; then
+            echo "$SHUYIN_KEYSTORE_BASE64" | base64 -d > shuyin-release.jks
+            echo "Permanent release keystore decoded."
+          fi
+
       - name: Build Release APK
         working-directory: android
         env:
           SHUYIN_SUPABASE_URL: ${{ secrets.SHUYIN_SUPABASE_URL }}
           SHUYIN_SUPABASE_ANON_KEY: ${{ secrets.SHUYIN_SUPABASE_ANON_KEY }}
+          SHUYIN_KEYSTORE_PASSWORD: ${{ secrets.SHUYIN_KEYSTORE_PASSWORD }}
         run: gradle assembleRelease --no-daemon
 
       - name: Upload APK Artifact

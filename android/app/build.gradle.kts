@@ -34,6 +34,19 @@ android {
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
     }
 
+    signingConfigs {
+        create("release") {
+            val keystoreFile = rootProject.file("shuyin-release.jks")
+            val keystorePass = readConfig("SHUYIN_KEYSTORE_PASSWORD", "")
+            if (keystoreFile.exists() && keystorePass.isNotBlank()) {
+                storeFile = keystoreFile
+                storePassword = keystorePass
+                keyAlias = "shuyin"
+                keyPassword = keystorePass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -41,8 +54,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // 使用 debug 签名兜底，确保 GitHub Actions 无需额外 keystore 也能直接产出可安装 APK
-            signingConfig = signingConfigs.getByName("debug")
+            val releaseSigning = signingConfigs.getByName("release")
+            signingConfig = if (releaseSigning.storeFile != null) {
+                releaseSigning
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
