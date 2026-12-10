@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,9 +58,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.baijiu.shuyin.data.AppUser
 import com.baijiu.shuyin.data.DouyinMeta
 import com.baijiu.shuyin.data.LocalPrefs
 import com.baijiu.shuyin.data.Room
@@ -81,12 +85,31 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    var currentUser by remember { mutableStateOf<AppUser?>(prefs.getCurrentUser()) }
+    var showAuthDialog by remember { mutableStateOf(prefs.getCurrentUser() == null) }
     var showRoomDialog by remember { mutableStateOf(false) }
     var showQuickPlayDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
-    var showNicknameDialog by remember { mutableStateOf(prefs.getNickname().isBlank()) }
     var roomToRemove by remember { mutableStateOf<Room?>(null) }
     var isQuickParsing by remember { mutableStateOf(false) }
+    var isSyncingRooms by remember { mutableStateOf(false) }
+
+    fun syncRoomsFromCloud() {
+        if (prefs.getCurrentUser() == null || !prefs.isConfigured()) return
+        scope.launch {
+            isSyncingRooms = true
+            repo.syncUserRooms()
+                .onSuccess { onRoomsChanged() }
+                .onFailure { snackbarHostState.showSnackbar(it.message ?: "同步频道失败") }
+            isSyncingRooms = false
+        }
+    }
+
+    LaunchedEffect(currentUser?.id) {
+        if (currentUser != null) {
+            syncRoomsFromCloud()
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -95,10 +118,16 @@ fun HomeScreen(
                 title = {
                     Column {
                         Text("鼠音", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        val nick = prefs.getNickname()
-                        if (nick.isNotBlank()) {
+                        val user = currentUser
+                        if (user != null) {
                             Text(
-                                text = "当前称呼：$nick",
+                                text = "${user.nickname} (@${user.username})",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = "未登录（点设置登录同步多端）",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -106,6 +135,16 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        enabled = !isSyncingRooms,
+                        onClick = { syncRoomsFromCloud() }
+                    ) {
+                        if (isSyncingRooms) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = "同步频道")
+                        }
+                    }
                     TextButton(onClick = { showQuickPlayDialog = true }) {
                         Icon(
                             Icons.Default.Link,
@@ -126,7 +165,13 @@ fun HomeScreen(
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { showRoomDialog = true },
+                onClick = {
+                    if (currentUser == null) {
+                        showAuthDialog = true
+                    } else {
+                        showRoomDialog = true
+                    }
+                },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
             ) {
@@ -140,7 +185,6 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // 未配置 Supabase 提示条
             if (!prefs.isConfigured()) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -243,7 +287,6 @@ fun HomeScreen(
                 }
             }
 
-            // 频道列表
             if (rooms.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -253,19 +296,25 @@ fun HomeScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "还没有加入任何频道",
+                            text = if (currentUser == null) "登录以同步手机与电脑频道" else "还没有加入任何频道",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "点右下角「+」输入暗号即可加入或创建专属频道，也可以点右上角「快播」直接粘贴抖音链接看视频",
+                            text = "登录同一账号后，手机和电脑发的消息自动都在右边，频道也会云端同步",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(16.dp))
-                        Button(onClick = { showRoomDialog = true }) {
-                            Text("加入 / 创建频道")
+                        if (currentUser == null) {
+                            Button(onClick = { showAuthDialog = true }) {
+                                Text("登录 / 注册账号")
+                            }
+                        } else {
+                            Button(onClick = { showRoomDialog = true }) {
+                                Text("加入 / 创建频道")
+                            }
                         }
                     }
                 }
@@ -333,33 +382,84 @@ fun HomeScreen(
         }
     }
 
-    // 首次设置昵称弹窗
-    if (showNicknameDialog) {
-        var nickInput by remember { mutableStateOf(prefs.getNickname()) }
+    // 极简账号登录 / 注册弹窗（无需邮箱/手机号）
+    if (showAuthDialog) {
+        var tabIndex by remember { mutableIntStateOf(0) } // 0=登录, 1=注册
+        var usernameInput by remember { mutableStateOf("") }
+        var passwordInput by remember { mutableStateOf("") }
+        var nicknameInput by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        var errMsg by remember { mutableStateOf<String?>(null) }
+
         AlertDialog(
-            onDismissRequest = { if (prefs.getNickname().isNotBlank()) showNicknameDialog = false },
-            title = { Text("欢迎来到鼠音") },
+            onDismissRequest = { if (!busy && currentUser != null) showAuthDialog = false },
+            title = { Text(if (tabIndex == 0) "登录鼠音" else "注册鼠音账号") },
             text = {
-                Column {
-                    Text("无需注册账号，给自己起一个好友能认出的称呼即可：", fontSize = 13.sp)
-                    Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TabRow(selectedTabIndex = tabIndex) {
+                        Tab(selected = tabIndex == 0, onClick = { tabIndex = 0; errMsg = null }, text = { Text("登录") })
+                        Tab(selected = tabIndex == 1, onClick = { tabIndex = 1; errMsg = null }, text = { Text("注册（免邮箱）") })
+                    }
                     OutlinedTextField(
-                        value = nickInput,
-                        onValueChange = { nickInput = it },
+                        value = usernameInput,
+                        onValueChange = { usernameInput = it; errMsg = null },
+                        label = { Text("账号（2~32位）") },
                         singleLine = true,
-                        placeholder = { Text("例如：白玖") }
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = { passwordInput = it; errMsg = null },
+                        label = { Text("密码（至少4位）") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (tabIndex == 1) {
+                        OutlinedTextField(
+                            value = nicknameInput,
+                            onValueChange = { nicknameInput = it },
+                            label = { Text("显示昵称（选填，如：白玖）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (errMsg != null) {
+                        Text(errMsg ?: "", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    }
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = nickInput.isNotBlank(),
+                    enabled = !busy && usernameInput.isNotBlank() && passwordInput.length >= 4,
                     onClick = {
-                        prefs.setNickname(nickInput)
-                        showNicknameDialog = false
+                        scope.launch {
+                            busy = true
+                            errMsg = null
+                            val res = if (tabIndex == 0) {
+                                repo.loginUser(usernameInput, passwordInput)
+                            } else {
+                                repo.registerUser(usernameInput, passwordInput, nicknameInput)
+                            }
+                            res.onSuccess { user ->
+                                currentUser = user
+                                showAuthDialog = false
+                                syncRoomsFromCloud()
+                            }.onFailure {
+                                errMsg = it.message ?: "操作失败"
+                            }
+                            busy = false
+                        }
                     }
                 ) {
-                    Text("开始使用")
+                    Text(if (busy) "请稍候..." else if (tabIndex == 0) "登录" else "注册并登录")
+                }
+            },
+            dismissButton = {
+                if (currentUser != null) {
+                    TextButton(enabled = !busy, onClick = { showAuthDialog = false }) {
+                        Text("取消")
+                    }
                 }
             }
         )
@@ -496,7 +596,7 @@ fun HomeScreen(
         )
     }
 
-    // 设置弹窗（修改昵称 + 配置 Supabase 连接）
+    // 设置弹窗（账号切换、改昵称、Supabase 配置）
     if (showSettingsDialog) {
         var nick by remember { mutableStateOf(prefs.getNickname()) }
         var url by remember { mutableStateOf(prefs.getSupabaseUrl()) }
@@ -507,10 +607,14 @@ fun HomeScreen(
             title = { Text("鼠音设置") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val user = currentUser
+                    if (user != null) {
+                        Text("当前账号：@${user.username}", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
                     OutlinedTextField(
                         value = nick,
                         onValueChange = { nick = it },
-                        label = { Text("我的称呼") },
+                        label = { Text("显示昵称") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -518,24 +622,40 @@ fun HomeScreen(
                         value = url,
                         onValueChange = { url = it },
                         label = { Text("Supabase URL") },
-                        placeholder = { Text("https://xxxx.supabase.co") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = anonKey,
                         onValueChange = { anonKey = it },
-                        label = { Text("Supabase Anon Key") },
-                        maxLines = 3,
+                        label = { Text("Supabase Key") },
+                        maxLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedButton(
+                        onClick = {
+                            prefs.logout()
+                            currentUser = null
+                            onRoomsChanged()
+                            showSettingsDialog = false
+                            showAuthDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (user != null) "退出登录 / 切换账号" else "去登录 / 注册")
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (nick.isNotBlank()) prefs.setNickname(nick)
                         prefs.setSupabaseConfig(url, anonKey)
+                        if (nick.isNotBlank()) {
+                            scope.launch {
+                                repo.updateNickname(nick)
+                                currentUser = prefs.getCurrentUser()
+                            }
+                        }
                         showSettingsDialog = false
                     }
                 ) {
@@ -550,19 +670,21 @@ fun HomeScreen(
         )
     }
 
-    // 长按移出本地频道列表确认
+    // 长按退出频道确认
     if (roomToRemove != null) {
         val target = roomToRemove!!
         AlertDialog(
             onDismissRequest = { roomToRemove = null },
-            title = { Text("移除频道") },
-            text = { Text("将「${target.name}」从本机列表移除？（不会删除云端聊天记录，随时可用暗号重新加入）") },
+            title = { Text("退出频道") },
+            text = { Text("将「${target.name}」从你的频道列表移除？（不会删除聊天记录，随时可用暗号重新加入）") },
             confirmButton = {
                 Button(
                     onClick = {
-                        prefs.removeRoom(target.id)
-                        onRoomsChanged()
-                        roomToRemove = null
+                        scope.launch {
+                            repo.leaveUserRoom(target.id)
+                            onRoomsChanged()
+                            roomToRemove = null
+                        }
                     }
                 ) {
                     Text("移除")

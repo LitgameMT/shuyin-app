@@ -157,6 +157,10 @@ private fun ShuyinRoot(
                 room = activeRoom!!,
                 mySenderId = prefs.getSenderId(),
                 repo = repo,
+                onRoomRenamed = { updated ->
+                    activeRoom = updated
+                    rooms = prefs.getSavedRooms()
+                },
                 onOpenPlayer = { activePlayerMeta = it },
                 onBack = { activeRoom = null }
             )

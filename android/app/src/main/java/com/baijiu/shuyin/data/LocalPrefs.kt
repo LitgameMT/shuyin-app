@@ -10,7 +10,28 @@ class LocalPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("shuyin_prefs", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
 
+    fun getCurrentUser(): AppUser? {
+        val raw = prefs.getString("current_user", null) ?: return null
+        return runCatching { json.decodeFromString<AppUser>(raw) }.getOrNull()
+    }
+
+    fun setCurrentUser(user: AppUser) {
+        prefs.edit()
+            .putString("current_user", json.encodeToString(user))
+            .putString("sender_id", user.id)
+            .putString("nickname", user.nickname)
+            .apply()
+    }
+
+    fun logout() {
+        prefs.edit()
+            .remove("current_user")
+            .remove("saved_rooms")
+            .apply()
+    }
+
     fun getSenderId(): String {
+        getCurrentUser()?.id?.let { return it }
         val existing = prefs.getString("sender_id", null)
         if (!existing.isNullOrBlank()) return existing
         val created = UUID.randomUUID().toString()
@@ -18,10 +39,18 @@ class LocalPrefs(context: Context) {
         return created
     }
 
-    fun getNickname(): String = prefs.getString("nickname", "") ?: ""
+    fun getNickname(): String {
+        return getCurrentUser()?.nickname ?: (prefs.getString("nickname", "") ?: "")
+    }
 
     fun setNickname(name: String) {
-        prefs.edit().putString("nickname", name.trim()).apply()
+        val trimmed = name.trim()
+        val cur = getCurrentUser()
+        if (cur != null) {
+            setCurrentUser(cur.copy(nickname = trimmed))
+        } else {
+            prefs.edit().putString("nickname", trimmed).apply()
+        }
     }
 
     fun getSupabaseUrl(): String {
@@ -50,15 +79,19 @@ class LocalPrefs(context: Context) {
         return runCatching { json.decodeFromString<List<Room>>(raw) }.getOrDefault(emptyList())
     }
 
+    fun setSavedRooms(rooms: List<Room>) {
+        prefs.edit().putString("saved_rooms", json.encodeToString(rooms)).apply()
+    }
+
     fun saveRoom(room: Room) {
         val list = getSavedRooms().filterNot { it.id == room.id }.toMutableList()
         list.add(0, room)
-        prefs.edit().putString("saved_rooms", json.encodeToString(list)).apply()
+        setSavedRooms(list)
     }
 
     fun removeRoom(roomId: String) {
         val list = getSavedRooms().filterNot { it.id == roomId }
-        prefs.edit().putString("saved_rooms", json.encodeToString(list)).apply()
+        setSavedRooms(list)
     }
 
     fun getLastIgnoredClipboard(): String = prefs.getString("last_clipboard", "") ?: ""

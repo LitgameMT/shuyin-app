@@ -14,7 +14,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
@@ -47,7 +46,7 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
         val url = prefs.getSupabaseUrl()
         val key = prefs.getSupabaseAnonKey()
         if (!url.startsWith("http") || key.isBlank()) {
-            throw IllegalStateException("请先在右上角「设置」中填入 Supabase URL 和 Anon Key")
+            throw IllegalStateException("请先在右上角「设置」中填入 Supabase URL 和 Key")
         }
         return url to key
     }
@@ -56,12 +55,176 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
         val builder = Request.Builder()
             .url(fullUrl)
             .header("apikey", key)
-        // 仅当 key 为 JWT 格式 (eyJ...) 时附带 Bearer 头，兼容新版 sb_publishable_ Key
         if (key.startsWith("eyJ")) {
             builder.header("Authorization", "Bearer $key")
         }
         return builder
     }
+
+    @Serializable
+    private data class RegisterPayload(
+        val p_username: String,
+        val p_password: String,
+        val p_nickname: String
+    )
+
+    suspend fun registerUser(
+        username: String,
+        password: String,
+        nickname: String
+    ): Result<AppUser> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (baseUrl, key) = requireConfig()
+            val payload = RegisterPayload(
+                p_username = username.trim(),
+                p_password = password,
+                p_nickname = nickname.trim()
+            )
+            val req = baseRequest("$baseUrl/rest/v1/rpc/register_user", key)
+                .post(json.encodeToString(payload).toRequestBody(jsonMedia))
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException("注册失败(${resp.code}): $body")
+                val parsed = json.decodeFromString<AuthRpcResponse>(body)
+                if (!parsed.ok || parsed.user == null) {
+                    throw IllegalStateException(parsed.error ?: "注册失败")
+                }
+                prefs.setCurrentUser(parsed.user)
+                parsed.user
+            }
+        }
+    }
+
+    @Serializable
+    private data class LoginPayload(
+        val p_username: String,
+        val p_password: String
+    )
+
+    suspend fun loginUser(username: String, password: String): Result<AppUser> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (baseUrl, key) = requireConfig()
+                val payload = LoginPayload(
+                    p_username = username.trim(),
+                    p_password = password
+                )
+                val req = baseRequest("$baseUrl/rest/v1/rpc/login_user", key)
+                    .post(json.encodeToString(payload).toRequestBody(jsonMedia))
+                    .build()
+
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IllegalStateException("登录失败(${resp.code}): $body")
+                    val parsed = json.decodeFromString<AuthRpcResponse>(body)
+                    if (!parsed.ok || parsed.user == null) {
+                        throw IllegalStateException(parsed.error ?: "账号或密码错误")
+                    }
+                    prefs.setCurrentUser(parsed.user)
+                    parsed.user
+                }
+            }
+        }
+
+    @Serializable
+    private data class UpdateNickPayload(
+        val p_user_id: String,
+        val p_nickname: String
+    )
+
+    suspend fun updateNickname(nickname: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val user = prefs.getCurrentUser()
+            if (user == null) {
+                prefs.setNickname(nickname)
+                return@runCatching
+            }
+            val (baseUrl, key) = requireConfig()
+            val payload = UpdateNickPayload(p_user_id = user.id, p_nickname = nickname.trim())
+            val req = baseRequest("$baseUrl/rest/v1/rpc/update_nickname", key)
+                .post(json.encodeToString(payload).toRequestBody(jsonMedia))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("修改昵称失败(${resp.code})")
+            }
+            prefs.setNickname(nickname)
+        }
+    }
+
+    @Serializable
+    private data class GetUserRoomsPayload(val p_user_id: String)
+
+    suspend fun syncUserRooms(): Result<List<Room>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val user = prefs.getCurrentUser() ?: return@runCatching prefs.getSavedRooms()
+            val (baseUrl, key) = requireConfig()
+            val req = baseRequest("$baseUrl/rest/v1/rpc/get_user_rooms", key)
+                .post(json.encodeToString(GetUserRoomsPayload(user.id)).toRequestBody(jsonMedia))
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException("同步频道失败(${resp.code}): $body")
+                val remoteRooms = json.decodeFromString<List<Room>>(body)
+                prefs.setSavedRooms(remoteRooms)
+                remoteRooms
+            }
+        }
+    }
+
+    @Serializable
+    private data class UserRoomLinkPayload(
+        val user_id: String,
+        val room_id: String
+    )
+
+    private fun linkUserRoomIfLoggedIn(baseUrl: String, key: String, roomId: String) {
+        val user = prefs.getCurrentUser() ?: return
+        val req = baseRequest("$baseUrl/rest/v1/user_rooms?on_conflict=user_id,room_id", key)
+            .header("Prefer", "resolution=ignore-duplicates")
+            .post(json.encodeToString(UserRoomLinkPayload(user.id, roomId)).toRequestBody(jsonMedia))
+            .build()
+        runCatching { httpClient.newCall(req).execute().close() }
+    }
+
+    suspend fun leaveUserRoom(roomId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            prefs.removeRoom(roomId)
+            val user = prefs.getCurrentUser() ?: return@runCatching
+            val (baseUrl, key) = requireConfig()
+            val req = baseRequest(
+                "$baseUrl/rest/v1/user_rooms?user_id=eq.${user.id}&room_id=eq.$roomId",
+                key
+            ).delete().build()
+            httpClient.newCall(req).execute().close()
+        }
+    }
+
+    @Serializable
+    private data class RenameRoomPayload(val name: String)
+
+    suspend fun renameRoom(roomId: String, newNameRaw: String): Result<Room> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val newName = newNameRaw.trim()
+                require(newName.isNotEmpty()) { "频道名称不能为空" }
+                val (baseUrl, key) = requireConfig()
+                val req = baseRequest("$baseUrl/rest/v1/rooms?id=eq.$roomId", key)
+                    .header("Prefer", "return=representation")
+                    .patch(json.encodeToString(RenameRoomPayload(newName)).toRequestBody(jsonMedia))
+                    .build()
+
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IllegalStateException("重命名失败(${resp.code}): $body")
+                    val updated = json.decodeFromString<List<Room>>(body).first()
+                    prefs.saveRoom(updated)
+                    updated
+                }
+            }
+        }
 
     suspend fun joinRoomByCode(codeRaw: String): Result<Room> = withContext(Dispatchers.IO) {
         runCatching {
@@ -80,6 +243,7 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 val list = json.decodeFromString<List<Room>>(body)
                 val room = list.firstOrNull()
                     ?: throw IllegalStateException("未找到暗号为「$code」的频道，请确认暗号或先创建频道")
+                linkUserRoomIfLoggedIn(baseUrl, key, room.id)
                 prefs.saveRoom(room)
                 room
             }
@@ -117,13 +281,14 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 }
                 if (!resp.isSuccessful) throw IllegalStateException("创建频道失败(${resp.code}): $body")
                 val created = json.decodeFromString<List<Room>>(body).first()
+                linkUserRoomIfLoggedIn(baseUrl, key, created.id)
                 prefs.saveRoom(created)
                 created
             }
         }
     }
 
-    suspend fun fetchMessages(roomId: String, limit: Int = 80): Result<List<ChatMessage>> =
+    suspend fun fetchMessages(roomId: String, limit: Int = 100): Result<List<ChatMessage>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val (baseUrl, key) = requireConfig()
@@ -291,9 +456,6 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
         return out.toByteArray()
     }
 
-    /**
-     * 轻量 Supabase Realtime WebSocket 订阅（前台实时收消息，退出聊天页立即关闭，零后台常驻）
-     */
     fun subscribeRoomMessages(
         roomId: String,
         scope: CoroutineScope,

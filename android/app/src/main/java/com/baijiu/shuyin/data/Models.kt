@@ -4,6 +4,20 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class AppUser(
+    val id: String,
+    val username: String,
+    val nickname: String
+)
+
+@Serializable
+data class AuthRpcResponse(
+    val ok: Boolean = false,
+    val user: AppUser? = null,
+    val error: String? = null
+)
+
+@Serializable
 data class Room(
     val id: String,
     val code: String,

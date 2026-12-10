@@ -31,9 +31,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -45,6 +48,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -85,6 +89,7 @@ fun ChatScreen(
     room: Room,
     mySenderId: String,
     repo: SupabaseRepository,
+    onRoomRenamed: (Room) -> Unit,
     onOpenPlayer: (DouyinMeta) -> Unit,
     onBack: () -> Unit
 ) {
@@ -93,6 +98,8 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    var currentRoom by remember(room) { mutableStateOf(room) }
+    var showRenameDialog by remember { mutableStateOf(false) }
     var messages by remember(room.id) { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var isLoading by remember(room.id) { mutableStateOf(true) }
     var isSending by remember { mutableStateOf(false) }
@@ -159,9 +166,9 @@ fun ChatScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(room.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text(currentRoom.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = "暗号：${room.code}",
+                            text = "暗号：${currentRoom.code}",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -173,6 +180,9 @@ fun ChatScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showRenameDialog = true }) {
+                        Icon(Icons.Default.Edit, contentDescription = "修改频道名称")
+                    }
                     IconButton(onClick = { refreshMessages() }) {
                         Icon(Icons.Default.Refresh, contentDescription = "刷新")
                     }
@@ -357,6 +367,50 @@ fun ChatScreen(
                 )
             }
         }
+    }
+
+    // 修改频道名称弹窗
+    if (showRenameDialog) {
+        var nameInput by remember(currentRoom.name) { mutableStateOf(currentRoom.name) }
+        var busy by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!busy) showRenameDialog = false },
+            title = { Text("修改频道名称") },
+            text = {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    singleLine = true,
+                    label = { Text("频道名称") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !busy && nameInput.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            repo.renameRoom(currentRoom.id, nameInput)
+                                .onSuccess { updated ->
+                                    currentRoom = updated
+                                    onRoomRenamed(updated)
+                                    showRenameDialog = false
+                                }
+                                .onFailure { snackbarHostState.showSnackbar(it.message ?: "改名失败") }
+                            busy = false
+                        }
+                    }
+                ) {
+                    Text(if (busy) "保存中..." else "保存")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { showRenameDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 }
 
