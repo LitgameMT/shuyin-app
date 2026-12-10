@@ -65,6 +65,24 @@ data class ParseDouyinResponse(
     val error: String? = null
 )
 
+@Serializable
+data class DouyinComment(
+    val cid: String = "",
+    val text: String = "",
+    val nickname: String = "匿名用户",
+    val avatar: String = "",
+    @SerialName("digg_count") val diggCount: Int = 0,
+    @SerialName("ip_label") val ipLabel: String = "",
+    @SerialName("reply_total") val replyTotal: Int = 0
+)
+
+@Serializable
+data class DouyinCommentsResponse(
+    val ok: Boolean = false,
+    val comments: List<DouyinComment> = emptyList(),
+    val error: String? = null
+)
+
 object DouyinLinkDetector {
     private val regex = Regex(
         """https?://[^\s"'<>]+(?:douyin\.com|iesdouyin\.com)[^\s"'<>]*""",

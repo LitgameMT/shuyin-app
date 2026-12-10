@@ -365,9 +365,38 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
 
     @Serializable
     private data class ParseDouyinRequest(
+        val action: String = "parse",
         val url: String = "",
         val aweme_id: String = ""
     )
+
+    suspend fun fetchDouyinComments(
+        urlOrText: String = "",
+        awemeId: String = ""
+    ): Result<List<DouyinComment>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (baseUrl, key) = requireConfig()
+            val payload = ParseDouyinRequest(
+                action = "comments",
+                url = urlOrText,
+                aweme_id = awemeId
+            )
+            val req = baseRequest("$baseUrl/functions/v1/parse-douyin", key)
+                .post(json.encodeToString(payload).toRequestBody(jsonMedia))
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val parsed = runCatching {
+                    json.decodeFromString<DouyinCommentsResponse>(body)
+                }.getOrNull()
+                if (!resp.isSuccessful || parsed == null || !parsed.ok) {
+                    throw IllegalStateException(parsed?.error ?: "加载评论失败(${resp.code})")
+                }
+                parsed.comments
+            }
+        }
+    }
 
     suspend fun parseDouyin(urlOrText: String = "", awemeId: String = ""): Result<DouyinMeta> =
         withContext(Dispatchers.IO) {

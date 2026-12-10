@@ -11,8 +11,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +22,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,18 +32,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +83,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.baijiu.shuyin.data.DouyinComment
 import com.baijiu.shuyin.data.DouyinMeta
 import com.baijiu.shuyin.data.SupabaseRepository
 import kotlinx.coroutines.delay
@@ -89,15 +99,30 @@ fun PlayerScreen(
     onBack: () -> Unit
 ) {
     var meta by remember(initialMeta) { mutableStateOf(initialMeta) }
+    var showComments by remember { mutableStateOf(false) }
 
     if (meta.isGallery) {
-        GalleryPlayerScreen(meta = meta, repo = repo, onBack = onBack)
+        GalleryPlayerScreen(
+            meta = meta,
+            repo = repo,
+            onOpenComments = { showComments = true },
+            onBack = onBack
+        )
     } else {
         VideoPlayerScreen(
             meta = meta,
             repo = repo,
             onMetaRefreshed = { meta = it },
+            onOpenComments = { showComments = true },
             onBack = onBack
+        )
+    }
+
+    if (showComments) {
+        CommentsBottomSheet(
+            meta = meta,
+            repo = repo,
+            onDismiss = { showComments = false }
         )
     }
 }
@@ -108,6 +133,7 @@ private fun VideoPlayerScreen(
     meta: DouyinMeta,
     repo: SupabaseRepository,
     onMetaRefreshed: (DouyinMeta) -> Unit,
+    onOpenComments: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -333,6 +359,14 @@ private fun VideoPlayerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    // 评论区按钮
+                    IconButton(onClick = onOpenComments) {
+                        Icon(
+                            Icons.Default.ChatBubbleOutline,
+                            contentDescription = "查看评论",
+                            tint = Color.White
+                        )
+                    }
                     // 倍速切换
                     TextButton(
                         onClick = {
@@ -453,6 +487,7 @@ private fun VideoPlayerScreen(
 private fun GalleryPlayerScreen(
     meta: DouyinMeta,
     repo: SupabaseRepository,
+    onOpenComments: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -530,21 +565,28 @@ private fun GalleryPlayerScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                 )
             }
-            if (bgmPlayer != null) {
-                IconButton(
-                    onClick = {
-                        isMuted = !isMuted
-                        bgmPlayer.volume = if (isMuted) 0f else 1f
-                    }
-                ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenComments) {
                     Icon(
-                        if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "背景音乐开关",
+                        Icons.Default.ChatBubbleOutline,
+                        contentDescription = "查看评论",
                         tint = Color.White
                     )
                 }
-            } else {
-                Spacer(Modifier.size(48.dp))
+                if (bgmPlayer != null) {
+                    IconButton(
+                        onClick = {
+                            isMuted = !isMuted
+                            bgmPlayer.volume = if (isMuted) 0f else 1f
+                        }
+                    ) {
+                        Icon(
+                            if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "背景音乐开关",
+                            tint = Color.White
+                        )
+                    }
+                }
             }
         }
 
@@ -582,4 +624,133 @@ fun formatDuration(ms: Long): String {
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
     return "%02d:%02d".format(minutes, seconds)
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CommentsBottomSheet(
+    meta: DouyinMeta,
+    repo: SupabaseRepository,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var comments by remember { mutableStateOf<List<DouyinComment>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var errMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(meta.awemeId, meta.rawUrl) {
+        isLoading = true
+        errMsg = null
+        repo.fetchDouyinComments(urlOrText = meta.rawUrl, awemeId = meta.awemeId)
+            .onSuccess { comments = it }
+            .onFailure { errMsg = it.message ?: "加载评论失败" }
+        isLoading = false
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFFF6F7F4)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.68f)
+                .navigationBarsPadding()
+        ) {
+            Text(
+                text = "精选评论" + if (!isLoading && errMsg == null) " (${comments.size})" else "",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF1B1F1D),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+            )
+            HorizontalDivider(color = Color(0xFFDCE2DC))
+
+            when {
+                isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+
+                errMsg != null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(errMsg ?: "", color = Color(0xFFC84B4B), fontSize = 13.sp)
+                    }
+                }
+
+                comments.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("暂无评论", color = Color(0xFF5A6660), fontSize = 14.sp)
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(comments, key = { it.cid.ifBlank { it.text + it.nickname } }) { c ->
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = c.nickname,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF2D5A4C)
+                                    )
+                                    Text(
+                                        text = "赞 ${c.diggCount}",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF5A6660)
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = c.text,
+                                    fontSize = 14.sp,
+                                    color = Color(0xFF1B1F1D),
+                                    lineHeight = 20.sp
+                                )
+                                if (c.ipLabel.isNotBlank() || c.replyTotal > 0) {
+                                    Spacer(Modifier.height(4.dp))
+                                    val metaLine = buildString {
+                                        if (c.ipLabel.isNotBlank()) append("IP：${c.ipLabel}")
+                                        if (c.replyTotal > 0) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("${c.replyTotal} 条回复")
+                                        }
+                                    }
+                                    Text(
+                                        text = metaLine,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF7A857F)
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                HorizontalDivider(color = Color(0xFFE5EAE5))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
