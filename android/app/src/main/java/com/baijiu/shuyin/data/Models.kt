@@ -27,6 +27,13 @@ data class Room(
 )
 
 @Serializable
+data class RoomMember(
+    val id: String = "",
+    val username: String = "",
+    val nickname: String = "匿名"
+)
+
+@Serializable
 data class DouyinMeta(
     @SerialName("aweme_id") val awemeId: String = "",
     @SerialName("raw_url") val rawUrl: String = "",

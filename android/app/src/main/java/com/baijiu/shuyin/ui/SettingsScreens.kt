@@ -295,7 +295,7 @@ fun SettingsDrawerOverlay(
 
                     // 底部品牌签名
                     Text(
-                        text = "鼠音 Shuyin · 极简私密分享",
+                        text = "鼠音 · 轻量全平台聚合播放轻社交软件",
                         fontSize = 11.sp,
                         color = Color(0xFF8A948E),
                         modifier = Modifier
@@ -1015,13 +1015,16 @@ fun UpdateAvailableDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var cachedApkFile by remember(release.versionName, release.fileSizeBytes) {
+        mutableStateOf(
+            repo.getDownloadedApkIfReady(context, release.versionName, release.fileSizeBytes)
+        )
+    }
     var isDownloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(0f) }
     var errMsg by remember { mutableStateOf<String?>(null) }
 
-    val githubUrl = release.githubUrl.ifBlank {
-        "https://github.com/LitgameMT/shuyin-app/releases/latest"
-    }
+    val githubUrl = "https://github.com/LitgameMT/shuyin-app/releases/latest"
 
     Dialog(
         onDismissRequest = { if (!isDownloading) onDismiss() },
@@ -1166,6 +1169,7 @@ fun UpdateAvailableDialog(
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF2D5A4C),
                         contentColor = Color.White
@@ -1174,9 +1178,16 @@ fun UpdateAvailableDialog(
                         .fillMaxWidth()
                         .height(46.dp)
                 ) {
-                    Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("前往 GitHub 下载最新版（推荐）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "GitHub 下载最新版（推荐）",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 if (release.apkUrl.isNotBlank()) {
@@ -1184,6 +1195,13 @@ fun UpdateAvailableDialog(
                     OutlinedButton(
                         enabled = !isDownloading,
                         onClick = {
+                            val ready = cachedApkFile
+                                ?: repo.getDownloadedApkIfReady(context, release.versionName, release.fileSizeBytes)
+                            if (ready != null) {
+                                cachedApkFile = ready
+                                installApkFile(context, ready)
+                                return@OutlinedButton
+                            }
                             scope.launch {
                                 isDownloading = true
                                 downloadProgress = 0f
@@ -1192,9 +1210,11 @@ fun UpdateAvailableDialog(
                                     context = context,
                                     apkUrl = release.apkUrl,
                                     versionName = release.versionName,
+                                    expectedSizeBytes = release.fileSizeBytes,
                                     onProgress = { p -> downloadProgress = p }
                                 ).onSuccess { apkFile ->
                                     isDownloading = false
+                                    cachedApkFile = apkFile
                                     installApkFile(context, apkFile)
                                 }.onFailure {
                                     isDownloading = false
@@ -1203,13 +1223,21 @@ fun UpdateAvailableDialog(
                             }
                         },
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp)
                     ) {
                         Text(
-                            text = if (isDownloading) "正在下载..." else "应用内一键下载并安装",
-                            fontSize = 14.sp
+                            text = when {
+                                isDownloading -> "正在下载安装包..."
+                                cachedApkFile != null -> "直接安装已下载安装包"
+                                else -> "应用内一键下载并安装"
+                            },
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

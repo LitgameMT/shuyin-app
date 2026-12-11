@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,9 +27,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -56,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +83,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.baijiu.shuyin.data.ChatMessage
 import com.baijiu.shuyin.data.Room
+import com.baijiu.shuyin.data.RoomMember
 import com.baijiu.shuyin.data.SupabaseRepository
 import kotlinx.coroutines.launch
 
@@ -93,7 +99,7 @@ private const val ROOM_COVER_UA =
 /**
  * 群聊「聊天信息」页面（参考图三白卡分组样式）
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RoomInfoScreen(
     room: Room,
@@ -107,6 +113,15 @@ fun RoomInfoScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showRenameDialog by remember { mutableStateOf(false) }
+    var members by remember(room.id) { mutableStateOf<List<RoomMember>>(emptyList()) }
+    var isLoadingMembers by remember(room.id) { mutableStateOf(true) }
+
+    LaunchedEffect(room.id) {
+        isLoadingMembers = true
+        repo.fetchRoomMembers(room.id)
+            .onSuccess { members = it }
+        isLoadingMembers = false
+    }
 
     Scaffold(
         topBar = {
@@ -126,9 +141,80 @@ fun RoomInfoScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 群聊成员卡片（参考图三顶部成员头像墙）
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "群聊成员",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF1B1F1D)
+                        )
+                        Text(
+                            text = if (isLoadingMembers) "加载中..." else "${members.size} 人",
+                            fontSize = 12.sp,
+                            color = Color(0xFF7B8781)
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (!isLoadingMembers && members.isEmpty()) {
+                        Text(
+                            text = "暂无成员记录",
+                            fontSize = 12.sp,
+                            color = Color(0xFF8A948E)
+                        )
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            members.forEach { member ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.width(56.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xFFE7F3EE),
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = member.nickname.take(1).ifBlank { "鼠" },
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF2D5A4C)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = member.nickname.ifBlank { "匿名" },
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF333D38),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // 顶部群组概览卡片
             Card(
                 shape = RoundedCornerShape(16.dp),

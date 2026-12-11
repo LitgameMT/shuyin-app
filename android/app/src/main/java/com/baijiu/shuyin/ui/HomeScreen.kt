@@ -315,7 +315,7 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "登录同一账号后，手机和电脑发的消息自动都在右边，频道也会云端同步",
+                            text = "轻量全平台聚合播放轻社交软件：抖音、B站等平台视频聚在一个聊天界面，不用跳转官网，点开即看",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

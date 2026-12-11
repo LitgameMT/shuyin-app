@@ -40,6 +40,11 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
         encodeDefaults = false
     }
 
+    private val fullJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
     // 频道会话内存 + 磁盘双层缓存：重启 App 或切回频道均秒开不白屏
     private val roomMessagesCache = ConcurrentHashMap<String, List<ChatMessage>>()
 
@@ -531,16 +536,59 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
             }
         }
 
+    @Serializable
+    private data class RoomMembersPayload(val p_room_id: String)
+
+    suspend fun fetchRoomMembers(roomId: String): Result<List<RoomMember>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (baseUrl, key) = requireConfig()
+                val req = baseRequest("$baseUrl/rest/v1/rpc/get_room_members", key)
+                    .post(fullJson.encodeToString(RoomMembersPayload(roomId)).toRequestBody(jsonMedia))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IllegalStateException("获取成员列表失败(${resp.code})")
+                    json.decodeFromString<List<RoomMember>>(body)
+                }
+            }
+        }
+
+    fun getDownloadedApkIfReady(
+        context: Context,
+        versionName: String,
+        expectedSizeBytes: Long = 0L
+    ): File? {
+        val dir = File(context.cacheDir, "apk_updates")
+        val file = File(dir, "shuyin-v$versionName.apk")
+        if (!file.exists() || !file.isFile) return null
+        val len = file.length()
+        val ok = if (expectedSizeBytes > 0L) len == expectedSizeBytes else len > 1_000_000L
+        return if (ok) file else null
+    }
+
     suspend fun downloadApkToCache(
         context: Context,
         apkUrl: String,
         versionName: String,
+        expectedSizeBytes: Long = 0L,
         onProgress: (Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
+            // 若该版本完整安装包已在本地，直接复用不再重复下载
+            getDownloadedApkIfReady(context, versionName, expectedSizeBytes)?.let { existing ->
+                onProgress(1f)
+                return@runCatching existing
+            }
+
             val dir = File(context.cacheDir, "apk_updates").apply { mkdirs() }
-            dir.listFiles()?.forEach { it.delete() }
-            val outFile = File(dir, "shuyin-v$versionName.apk")
+            val finalFile = File(dir, "shuyin-v$versionName.apk")
+            // 清理其他旧版本 APK 与未完成的 .part 文件
+            dir.listFiles()?.forEach { f ->
+                if (f.name != finalFile.name) f.delete()
+            }
+            val partFile = File(dir, "shuyin-v$versionName.apk.part")
+            if (partFile.exists()) partFile.delete()
 
             val dlClient = httpClient.newBuilder()
                 .readTimeout(120, TimeUnit.SECONDS)
@@ -549,10 +597,10 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
             dlClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) throw IllegalStateException("下载安装包失败(${resp.code})")
                 val body = resp.body ?: throw IllegalStateException("安装包响应为空")
-                val total = body.contentLength()
+                val total = body.contentLength().takeIf { it > 0 } ?: expectedSizeBytes
                 var downloaded = 0L
                 body.byteStream().use { input ->
-                    outFile.outputStream().use { output ->
+                    partFile.outputStream().use { output ->
                         val buf = ByteArray(16 * 1024)
                         while (true) {
                             val read = input.read(buf)
@@ -565,9 +613,17 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                         }
                     }
                 }
+                if (total > 0 && downloaded != total) {
+                    partFile.delete()
+                    throw IllegalStateException("下载被中断，请重试")
+                }
+            }
+            if (finalFile.exists()) finalFile.delete()
+            if (!partFile.renameTo(finalFile)) {
+                throw IllegalStateException("保存安装包失败")
             }
             onProgress(1f)
-            outFile
+            finalFile
         }
     }
 
@@ -609,8 +665,8 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
 
     @Serializable
     private data class RecallPayload(
-        val is_recalled: Boolean = true,
-        val is_essence: Boolean = false
+        val is_recalled: Boolean,
+        val is_essence: Boolean
     )
 
     suspend fun recallMessage(roomId: String, messageId: String): Result<ChatMessage> =
@@ -619,12 +675,16 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 val (baseUrl, key) = requireConfig()
                 val req = baseRequest("$baseUrl/rest/v1/messages?id=eq.$messageId", key)
                     .header("Prefer", "return=representation")
-                    .patch(json.encodeToString(RecallPayload()).toRequestBody(jsonMedia))
+                    .patch(fullJson.encodeToString(RecallPayload(is_recalled = true, is_essence = false)).toRequestBody(jsonMedia))
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) throw IllegalStateException("撤回失败(${resp.code}): $body")
-                    val updated = json.decodeFromString<List<ChatMessage>>(body).first()
+                    val list = json.decodeFromString<List<ChatMessage>>(body)
+                    val updated = list.firstOrNull()
+                        ?: getCachedMessages(roomId).firstOrNull { it.id == messageId }
+                            ?.copy(isRecalled = true, isEssence = false)
+                        ?: throw IllegalStateException("未找到该消息，请刷新后重试")
                     appendCachedMessage(roomId, updated)
                     updated
                 }
@@ -644,18 +704,23 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
     ): Result<ChatMessage> = withContext(Dispatchers.IO) {
         runCatching {
             val (baseUrl, key) = requireConfig()
+            val nick = if (essence) prefs.getNickname().ifBlank { "匿名" } else ""
             val payload = EssencePayload(
                 is_essence = essence,
-                essence_by = if (essence) prefs.getNickname().ifBlank { "匿名" } else ""
+                essence_by = nick
             )
             val req = baseRequest("$baseUrl/rest/v1/messages?id=eq.$messageId", key)
                 .header("Prefer", "return=representation")
-                .patch(json.encodeToString(payload).toRequestBody(jsonMedia))
+                .patch(fullJson.encodeToString(payload).toRequestBody(jsonMedia))
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) throw IllegalStateException("操作精华失败(${resp.code}): $body")
-                val updated = json.decodeFromString<List<ChatMessage>>(body).first()
+                val list = json.decodeFromString<List<ChatMessage>>(body)
+                val updated = list.firstOrNull()
+                    ?: getCachedMessages(roomId).firstOrNull { it.id == messageId }
+                        ?.copy(isEssence = essence, essenceBy = nick)
+                    ?: throw IllegalStateException("未找到该消息，请刷新后重试")
                 appendCachedMessage(roomId, updated)
                 updated
             }

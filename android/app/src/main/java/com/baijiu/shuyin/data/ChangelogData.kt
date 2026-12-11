@@ -11,6 +11,19 @@ data class ChangelogRelease(
 object ChangelogData {
     val releases: List<ChangelogRelease> = listOf(
         ChangelogRelease(
+            versionName = "1.9.0",
+            versionCode = 11,
+            date = "2026-12-11",
+            title = "撤回修复、已下载安装包复用与群成员列表",
+            highlights = listOf(
+                "修复消息撤回报错「List is empty」的问题，撤回后频道内实时居中显示「XX 撤回了一条消息」",
+                "优化更新弹窗按钮排版，修复文字超限截断问题，跨任意版本均直接升级至最新版",
+                "应用内下载安装包支持本地完整性校验与复用：已下载好的安装包若中途退出安装，下次点击直接拉起安装不再重复消耗流量",
+                "群「聊天信息」页新增「群聊成员」列表，直观查看频道内所有成员",
+                "全新定位升级：鼠音 — 轻量全平台聚合播放轻社交软件，抖音/B站等多平台视频聚合一处、点开即看"
+            )
+        ),
+        ChangelogRelease(
             versionName = "1.8.0",
             versionCode = 10,
             date = "2026-12-11",
