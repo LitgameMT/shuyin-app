@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,13 +41,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -135,12 +143,19 @@ fun ChatScreen(
     var isSending by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
     var replyingTo by remember { mutableStateOf<ReplyMeta?>(null) }
-    var actionTargetMsg by remember { mutableStateOf<ChatMessage?>(null) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     var previewTextTarget by remember { mutableStateOf<FullscreenTextPreview?>(null) }
     var highlightedMsgId by remember { mutableStateOf<String?>(null) }
-    var showRenameDialog by remember { mutableStateOf(false) }
+    var activeSubPage by remember { mutableStateOf<RoomSubPage?>(null) }
     var isSavingImage by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = activeSubPage != null) {
+        activeSubPage = when (activeSubPage) {
+            RoomSubPage.ESSENCE, RoomSubPage.SEARCH -> RoomSubPage.INFO
+            RoomSubPage.INFO -> null
+            null -> null
+        }
+    }
 
     fun appendUnique(msg: ChatMessage) {
         messages = repo.appendCachedMessage(room.id, msg)
@@ -157,11 +172,28 @@ fun ChatScreen(
     }
 
     fun openVideoFromMessage(clickedMsg: ChatMessage) {
-        val videoMsgs = messages.filter { it.msgType == "douyin" && it.douyinMeta != null }
+        val videoMsgs = messages.filter { !it.isRecalled && it.msgType == "douyin" && it.douyinMeta != null }
         val entries = videoMsgs.map { PlayerEntry(meta = it.douyinMeta!!, replyMeta = it.toReplyMeta()) }
         if (entries.isEmpty()) return
         val idx = videoMsgs.indexOfFirst { it.id == clickedMsg.id }.coerceAtLeast(0)
         onOpenPlaylist(PlayerPlaylist(entries = entries, initialIndex = idx, roomId = room.id))
+    }
+
+    fun locateMessageById(msgId: String) {
+        val idx = messages.indexOfFirst { it.id == msgId }
+        if (idx < 0) {
+            Toast.makeText(context, "原文消息较早，不在当前已加载记录中", Toast.LENGTH_SHORT).show()
+            return
+        }
+        activeSubPage = null
+        scope.launch {
+            listState.animateScrollToItem(idx)
+            highlightedMsgId = msgId
+            delay(1800)
+            if (highlightedMsgId == msgId) {
+                highlightedMsgId = null
+            }
+        }
     }
 
     fun handleClickReply(reply: ReplyMeta) {
@@ -196,19 +228,7 @@ fun ChatScreen(
     }
 
     fun locateOriginalMessage(reply: ReplyMeta) {
-        val idx = messages.indexOfFirst { it.id == reply.id }
-        if (idx < 0) {
-            Toast.makeText(context, "原文消息较早，不在当前已加载记录中", Toast.LENGTH_SHORT).show()
-            return
-        }
-        scope.launch {
-            listState.animateScrollToItem(idx)
-            highlightedMsgId = reply.id
-            delay(1800)
-            if (highlightedMsgId == reply.id) {
-                highlightedMsgId = null
-            }
-        }
+        locateMessageById(reply.id)
     }
 
     fun copyToClipboard(label: String, text: String) {
@@ -278,11 +298,11 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showRenameDialog = true }) {
-                        Icon(Icons.Default.Edit, contentDescription = "修改频道名称")
-                    }
                     IconButton(onClick = { refreshMessages(silent = false) }) {
                         Icon(Icons.Default.Refresh, contentDescription = "刷新")
+                    }
+                    IconButton(onClick = { activeSubPage = RoomSubPage.INFO }) {
+                        Icon(Icons.Default.MoreHoriz, contentDescription = "聊天信息")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -336,7 +356,49 @@ fun ChatScreen(
                                 onPreviewImage = { previewImageUrl = it },
                                 onClickReply = { handleClickReply(it) },
                                 onLocateReply = { locateOriginalMessage(it) },
-                                onLongPress = { actionTargetMsg = msg }
+                                onReply = { replyingTo = msg.toReplyMeta() },
+                                onCopy = {
+                                    val txt = when (msg.msgType) {
+                                        "douyin" -> msg.douyinMeta?.rawUrl.orEmpty()
+                                        else -> msg.content.orEmpty()
+                                    }
+                                    if (txt.isNotBlank()) copyToClipboard("shuyin_msg", txt)
+                                },
+                                onSaveImage = {
+                                    val url = msg.imageUrl
+                                    if (!url.isNullOrBlank()) {
+                                        scope.launch {
+                                            repo.saveImageToGallery(context, url)
+                                                .onSuccess { Toast.makeText(context, "图片已保存到相册", Toast.LENGTH_SHORT).show() }
+                                                .onFailure { Toast.makeText(context, it.message ?: "保存失败", Toast.LENGTH_SHORT).show() }
+                                        }
+                                    }
+                                },
+                                onToggleEssence = {
+                                    val nextVal = !msg.isEssence
+                                    scope.launch {
+                                        repo.toggleMessageEssence(room.id, msg.id, nextVal)
+                                            .onSuccess { updated ->
+                                                appendUnique(updated)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (nextVal) "已设为群精华" else "已移出群精华",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                            .onFailure { Toast.makeText(context, it.message ?: "操作失败", Toast.LENGTH_SHORT).show() }
+                                    }
+                                },
+                                onRecall = {
+                                    scope.launch {
+                                        repo.recallMessage(room.id, msg.id)
+                                            .onSuccess { updated ->
+                                                appendUnique(updated)
+                                                Toast.makeText(context, "已撤回消息", Toast.LENGTH_SHORT).show()
+                                            }
+                                            .onFailure { Toast.makeText(context, it.message ?: "撤回失败", Toast.LENGTH_SHORT).show() }
+                                    }
+                                }
                             )
                         }
                     }
@@ -478,79 +540,48 @@ fun ChatScreen(
         }
     }
 
-    // 长按消息操作菜单（引用回复 / 复制）
-    if (actionTargetMsg != null) {
-        val target = actionTargetMsg!!
-        AlertDialog(
-            onDismissRequest = { actionTargetMsg = null },
-            title = { Text("消息操作") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            replyingTo = target.toReplyMeta()
-                            actionTargetMsg = null
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("引用回复")
-                    }
-                    if (target.msgType == "text" && !target.content.isNullOrBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                copyToClipboard("shuyin_msg", target.content)
-                                actionTargetMsg = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("复制文字")
+    // 群设置 / 群精华 / 查找聊天内容 独立子页面叠加层（零破坏聊天页滚动位置）
+    when (activeSubPage) {
+        RoomSubPage.INFO -> RoomInfoScreen(
+            room = currentRoom,
+            essenceCount = messages.count { it.isEssence && !it.isRecalled },
+            repo = repo,
+            onRoomRenamed = { updated ->
+                currentRoom = updated
+                onRoomRenamed(updated)
+            },
+            onOpenEssence = { activeSubPage = RoomSubPage.ESSENCE },
+            onOpenSearch = { activeSubPage = RoomSubPage.SEARCH },
+            onBack = { activeSubPage = null }
+        )
+
+        RoomSubPage.ESSENCE -> RoomEssenceScreen(
+            messages = messages,
+            onOpenVideo = { openVideoFromMessage(it) },
+            onPreviewImage = { previewImageUrl = it },
+            onLocateMessage = { locateMessageById(it) },
+            onRemoveEssence = { target ->
+                scope.launch {
+                    repo.toggleMessageEssence(room.id, target.id, false)
+                        .onSuccess { updated ->
+                            appendUnique(updated)
+                            Toast.makeText(context, "已移出群精华", Toast.LENGTH_SHORT).show()
                         }
-                    }
-                    if (target.msgType == "douyin" && target.douyinMeta != null) {
-                        OutlinedButton(
-                            onClick = {
-                                copyToClipboard("douyin_url", target.douyinMeta.rawUrl)
-                                actionTargetMsg = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("复制原视频链接")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                copyToClipboard("douyin_title", target.douyinMeta.title)
-                                actionTargetMsg = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("复制视频标题")
-                        }
-                    }
-                    if (target.msgType == "image" && !target.imageUrl.isNullOrBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                val url = target.imageUrl
-                                actionTargetMsg = null
-                                scope.launch {
-                                    repo.saveImageToGallery(context, url)
-                                        .onSuccess { Toast.makeText(context, "图片已保存到相册", Toast.LENGTH_SHORT).show() }
-                                        .onFailure { Toast.makeText(context, it.message ?: "保存失败", Toast.LENGTH_SHORT).show() }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("保存图片到相册")
-                        }
-                    }
+                        .onFailure { Toast.makeText(context, it.message ?: "操作失败", Toast.LENGTH_SHORT).show() }
                 }
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { actionTargetMsg = null }) {
-                    Text("取消")
-                }
-            }
+            onBack = { activeSubPage = RoomSubPage.INFO }
         )
+
+        RoomSubPage.SEARCH -> RoomSearchScreen(
+            messages = messages,
+            onOpenVideo = { openVideoFromMessage(it) },
+            onPreviewImage = { previewImageUrl = it },
+            onLocateMessage = { locateMessageById(it) },
+            onBack = { activeSubPage = RoomSubPage.INFO }
+        )
+
+        null -> {}
     }
 
     // 全屏查看大图弹窗（单击关闭，长按保存图片到相册）
@@ -664,49 +695,6 @@ fun ChatScreen(
         }
     }
 
-    // 修改频道名称弹窗
-    if (showRenameDialog) {
-        var nameInput by remember(currentRoom.name) { mutableStateOf(currentRoom.name) }
-        var busy by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = { if (!busy) showRenameDialog = false },
-            title = { Text("修改频道名称") },
-            text = {
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it },
-                    singleLine = true,
-                    label = { Text("频道名称") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = !busy && nameInput.isNotBlank(),
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            repo.renameRoom(currentRoom.id, nameInput)
-                                .onSuccess { updated ->
-                                    currentRoom = updated
-                                    onRoomRenamed(updated)
-                                    showRenameDialog = false
-                                }
-                                .onFailure { snackbarHostState.showSnackbar(it.message ?: "改名失败") }
-                            busy = false
-                        }
-                    }
-                ) {
-                    Text(if (busy) "保存中..." else "保存")
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !busy, onClick = { showRenameDialog = false }) {
-                    Text("取消")
-                }
-            }
-        )
-    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -719,14 +707,36 @@ private fun MessageItemRow(
     onPreviewImage: (String) -> Unit,
     onClickReply: (ReplyMeta) -> Unit,
     onLocateReply: (ReplyMeta) -> Unit,
-    onLongPress: () -> Unit
+    onReply: () -> Unit,
+    onCopy: () -> Unit,
+    onSaveImage: () -> Unit,
+    onToggleEssence: () -> Unit,
+    onRecall: () -> Unit
 ) {
+    // 已撤回消息：居中淡灰提示
+    if (message.isRecalled) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "${message.senderName.ifBlank { "成员" }} 撤回了一条消息",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            )
+        }
+        return
+    }
+
     val highlightBg by animateColorAsState(
         targetValue = if (isHighlighted) Color(0xFF2D5A4C).copy(alpha = 0.16f) else Color.Transparent,
         animationSpec = tween(durationMillis = 360),
         label = "msg_highlight"
     )
     var showLocatePopup by remember(message.id) { mutableStateOf(false) }
+    var showActionPopup by remember(message.id) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -736,12 +746,31 @@ private fun MessageItemRow(
             .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
     ) {
-        Text(
-            text = message.senderName.ifBlank { "匿名" },
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
+        ) {
+            Text(
+                text = message.senderName.ifBlank { "匿名" },
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (message.isEssence) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = Color(0xFFFFF3D1)
+                ) {
+                    Text(
+                        text = "★ 精华",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF9C6B00),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
 
         // 引用块（单击直接看视频/大图/整屏文字，长按弹出白色气泡「定位到原文位置」）
         if (message.replyTo != null) {
@@ -796,7 +825,6 @@ private fun MessageItemRow(
                                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp)
                                 )
                             }
-                            // 气泡底部向下指示小三角
                             Canvas(modifier = Modifier.size(width = 14.dp, height = 7.dp)) {
                                 val triangle = Path().apply {
                                     moveTo(0f, 0f)
@@ -812,86 +840,202 @@ private fun MessageItemRow(
             }
         }
 
-        when (message.msgType) {
-            "douyin" -> {
-                val meta = message.douyinMeta
-                if (meta != null) {
-                    DouyinCardBubble(
-                        meta = meta,
-                        note = message.content,
-                        isMine = isMine,
-                        onClick = onClickVideo,
-                        onLongClick = onLongPress
-                    )
-                }
-            }
-
-            "image" -> {
-                val url = message.imageUrl.orEmpty()
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    tonalElevation = 1.dp,
-                    modifier = Modifier
-                        .widthIn(max = 240.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .combinedClickable(
-                            onClick = { if (url.isNotBlank()) onPreviewImage(url) },
-                            onLongClick = onLongPress
+        // 消息主体 + 深色悬浮操作气泡（Popconfirm，参考图二）
+        Box {
+            when (message.msgType) {
+                "douyin" -> {
+                    val meta = message.douyinMeta
+                    if (meta != null) {
+                        DouyinCardBubble(
+                            meta = meta,
+                            note = message.content,
+                            isMine = isMine,
+                            onClick = onClickVideo,
+                            onLongClick = { showActionPopup = true }
                         )
-                ) {
-                    AsyncImage(
-                        model = url,
-                        contentDescription = "聊天图片",
-                        contentScale = ContentScale.Crop,
+                    }
+                }
+
+                "image" -> {
+                    val url = message.imageUrl.orEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        tonalElevation = 1.dp,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(4f / 3f)
-                    )
+                            .widthIn(max = 240.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .combinedClickable(
+                                onClick = { if (url.isNotBlank()) onPreviewImage(url) },
+                                onLongClick = { showActionPopup = true }
+                            )
+                    ) {
+                        AsyncImage(
+                            model = url,
+                            contentDescription = "聊天图片",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(4f / 3f)
+                        )
+                    }
+                }
+
+                else -> {
+                    Surface(
+                        shape = RoundedCornerShape(
+                            topStart = 16.dp,
+                            topEnd = 16.dp,
+                            bottomStart = if (isMine) 16.dp else 4.dp,
+                            bottomEnd = if (isMine) 4.dp else 16.dp
+                        ),
+                        color = if (isMine) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        tonalElevation = if (isMine) 0.dp else 1.dp,
+                        modifier = Modifier
+                            .widthIn(max = 280.dp)
+                            .clip(
+                                RoundedCornerShape(
+                                    topStart = 16.dp,
+                                    topEnd = 16.dp,
+                                    bottomStart = if (isMine) 16.dp else 4.dp,
+                                    bottomEnd = if (isMine) 4.dp else 16.dp
+                                )
+                            )
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = { showActionPopup = true }
+                            )
+                    ) {
+                        Text(
+                            text = message.content.orEmpty(),
+                            color = if (isMine) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            fontSize = 15.sp,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+                        )
+                    }
                 }
             }
 
-            else -> {
-                Surface(
-                    shape = RoundedCornerShape(
-                        topStart = 16.dp,
-                        topEnd = 16.dp,
-                        bottomStart = if (isMine) 16.dp else 4.dp,
-                        bottomEnd = if (isMine) 4.dp else 16.dp
-                    ),
-                    color = if (isMine) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    tonalElevation = if (isMine) 0.dp else 1.dp,
-                    modifier = Modifier
-                        .widthIn(max = 280.dp)
-                        .clip(
-                            RoundedCornerShape(
-                                topStart = 16.dp,
-                                topEnd = 16.dp,
-                                bottomStart = if (isMine) 16.dp else 4.dp,
-                                bottomEnd = if (isMine) 4.dp else 16.dp
-                            )
-                        )
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = onLongPress
-                        )
+            if (showActionPopup) {
+                Popup(
+                    alignment = if (isMine) Alignment.TopEnd else Alignment.TopStart,
+                    offset = IntOffset(0, -186),
+                    onDismissRequest = { showActionPopup = false },
+                    properties = PopupProperties(focusable = true)
                 ) {
-                    Text(
-                        text = message.content.orEmpty(),
-                        color = if (isMine) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        fontSize = 15.sp,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
-                    )
+                    Column(horizontalAlignment = if (isMine) Alignment.End else Alignment.Start) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF333538),
+                            shadowElevation = 10.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PopActionItem(
+                                    icon = Icons.AutoMirrored.Filled.Reply,
+                                    label = "回复",
+                                    onClick = {
+                                        showActionPopup = false
+                                        onReply()
+                                    }
+                                )
+                                if (message.msgType == "text" || message.msgType == "douyin") {
+                                    PopActionItem(
+                                        icon = Icons.Default.ContentCopy,
+                                        label = "复制",
+                                        onClick = {
+                                            showActionPopup = false
+                                            onCopy()
+                                        }
+                                    )
+                                }
+                                if (message.msgType == "image") {
+                                    PopActionItem(
+                                        icon = Icons.Default.Download,
+                                        label = "保存",
+                                        onClick = {
+                                            showActionPopup = false
+                                            onSaveImage()
+                                        }
+                                    )
+                                }
+                                PopActionItem(
+                                    icon = if (message.isEssence) Icons.Default.Star else Icons.Default.StarBorder,
+                                    label = if (message.isEssence) "取消精华" else "精华",
+                                    onClick = {
+                                        showActionPopup = false
+                                        onToggleEssence()
+                                    }
+                                )
+                                if (isMine) {
+                                    PopActionItem(
+                                        icon = Icons.AutoMirrored.Filled.Undo,
+                                        label = "撤回",
+                                        onClick = {
+                                            showActionPopup = false
+                                            onRecall()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        // 气泡底部指示小三角
+                        Canvas(
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp)
+                                .size(width = 14.dp, height = 7.dp)
+                        ) {
+                            val triangle = Path().apply {
+                                moveTo(0f, 0f)
+                                lineTo(size.width, 0f)
+                                lineTo(size.width / 2f, size.height)
+                                close()
+                            }
+                            drawPath(path = triangle, color = Color(0xFF333538))
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PopActionItem(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(19.dp)
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 11.sp,
+            maxLines = 1
+        )
     }
 }
 

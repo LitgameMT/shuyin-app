@@ -59,8 +59,12 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
 
     fun appendCachedMessage(roomId: String, msg: ChatMessage): List<ChatMessage> {
         val current = getCachedMessages(roomId)
-        if (current.any { it.id == msg.id }) return current
-        val next = current + msg
+        val idx = current.indexOfFirst { it.id == msg.id }
+        val next = if (idx >= 0) {
+            current.toMutableList().apply { this[idx] = msg }
+        } else {
+            current + msg
+        }
         roomMessagesCache[roomId] = next
         ShuyinCacheManager.saveRoomMessagesDisk(roomId, next)
         return next
@@ -603,6 +607,61 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
             }
         }
 
+    @Serializable
+    private data class RecallPayload(
+        val is_recalled: Boolean = true,
+        val is_essence: Boolean = false
+    )
+
+    suspend fun recallMessage(roomId: String, messageId: String): Result<ChatMessage> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (baseUrl, key) = requireConfig()
+                val req = baseRequest("$baseUrl/rest/v1/messages?id=eq.$messageId", key)
+                    .header("Prefer", "return=representation")
+                    .patch(json.encodeToString(RecallPayload()).toRequestBody(jsonMedia))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IllegalStateException("撤回失败(${resp.code}): $body")
+                    val updated = json.decodeFromString<List<ChatMessage>>(body).first()
+                    appendCachedMessage(roomId, updated)
+                    updated
+                }
+            }
+        }
+
+    @Serializable
+    private data class EssencePayload(
+        val is_essence: Boolean,
+        val essence_by: String
+    )
+
+    suspend fun toggleMessageEssence(
+        roomId: String,
+        messageId: String,
+        essence: Boolean
+    ): Result<ChatMessage> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (baseUrl, key) = requireConfig()
+            val payload = EssencePayload(
+                is_essence = essence,
+                essence_by = if (essence) prefs.getNickname().ifBlank { "匿名" } else ""
+            )
+            val req = baseRequest("$baseUrl/rest/v1/messages?id=eq.$messageId", key)
+                .header("Prefer", "return=representation")
+                .patch(json.encodeToString(payload).toRequestBody(jsonMedia))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException("操作精华失败(${resp.code}): $body")
+                val updated = json.decodeFromString<List<ChatMessage>>(body).first()
+                appendCachedMessage(roomId, updated)
+                updated
+            }
+        }
+    }
+
     private fun postMessage(
         baseUrl: String,
         key: String,
@@ -673,7 +732,7 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                             "config": {
                               "postgres_changes": [
                                 {
-                                  "event": "INSERT",
+                                  "event": "*",
                                   "schema": "public",
                                   "table": "messages",
                                   "filter": "room_id=eq.$roomId"

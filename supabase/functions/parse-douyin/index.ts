@@ -990,7 +990,7 @@ const SHUYIN_BILI_UA =
 
 function extractShareUrl(input) {
   const m = String(input || "").match(
-    /https?:\/\/[^\s"'<>]+(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*/i
+    /https?:\/\/[^\s"'<>]*(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*/i
   );
   return m ? m[0].replace(/[，。！？、）】》)\]]+$/, "") : "";
 }

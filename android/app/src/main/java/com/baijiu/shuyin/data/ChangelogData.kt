@@ -11,6 +11,19 @@ data class ChangelogRelease(
 object ChangelogData {
     val releases: List<ChangelogRelease> = listOf(
         ChangelogRelease(
+            versionName = "1.8.0",
+            versionCode = 10,
+            date = "2026-12-11",
+            title = "B站短链修复、深色气泡菜单、撤回、群精华与聊天搜索",
+            highlights = listOf(
+                "修复 B 站短链（https://b23.tv/...）被当成普通消息发出的问题，手机端与云端同步修复",
+                "长按消息操作全面改版为轻量深色悬浮气泡（Popconfirm），不再霸屏弹窗",
+                "新增「撤回消息」（仅本人可撤回，频道内实时同步）与「设置/取消群精华」功能",
+                "频道右上角改为「···」更多按钮，点进独立「聊天信息」页，集成修改群名称、群精华、查找聊天内容",
+                "新增「群精华」页面与「查找聊天内容」页面（支持关键词模糊搜索及视频/图片分类快速浏览）"
+            )
+        ),
+        ChangelogRelease(
             versionName = "1.7.0",
             versionCode = 9,
             date = "2026-12-11",

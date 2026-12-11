@@ -680,8 +680,8 @@
         <div class="chat-code" id="chatCode"></div>
       </div>
       <div style="display:flex;gap:8px;">
-        <button class="btn-outline" onclick="openRenameModal()">改名</button>
         <button class="btn-outline" onclick="loadMessages()">刷新</button>
+        <button class="btn-outline" title="聊天信息" onclick="openRoomInfoModal()">···</button>
       </div>
     </div>
 
@@ -794,7 +794,7 @@
     <div class="drawer-panel">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px">
         <span style="background:#fff;padding:7px 14px;border-radius:20px;font-weight:600;font-size:14px">⚙ 设置</span>
-        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v1.7.0</span>
+        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v1.8.0</span>
       </div>
       <div class="drawer-card">
         <button class="drawer-item" onclick="closeSettingsDrawer(); openAccountSettings()">
@@ -805,7 +805,7 @@
       <div class="drawer-card">
         <button class="drawer-item" onclick="closeSettingsDrawer(); openChangelogModal()">
           <span>📜 更新日志</span>
-          <span class="drawer-item-sub">v1.7.0 ›</span>
+          <span class="drawer-item-sub">v1.8.0 ›</span>
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); openCacheModal()">
           <span>🧹 缓存设置</span>
@@ -813,7 +813,7 @@
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); checkAppUpdate(true)">
           <span>🔄 检查更新</span>
-          <span class="drawer-item-sub" id="drawerUpdateSub">v1.7.0 ›</span>
+          <span class="drawer-item-sub" id="drawerUpdateSub">v1.8.0 ›</span>
         </button>
       </div>
       <div style="margin-top:auto;text-align:center;font-size:11px;color:var(--text-muted)">鼠音 Shuyin · 极简私密分享</div>
@@ -906,6 +906,50 @@
     </div>
   </div>
 
+  <!-- 群聊聊天信息 / 群精华 / 查找聊天内容 弹窗 -->
+  <div class="modal-backdrop" id="roomInfoModal" onclick="if(event.target===this) closeModal('roomInfoModal')">
+    <div class="modal-card" style="width:420px">
+      <div class="modal-title">聊天信息</div>
+      <div style="background:var(--surface-alt);border-radius:12px;padding:12px 14px;margin-bottom:12px">
+        <div id="roomInfoName" style="font-weight:700;font-size:15px"></div>
+        <div id="roomInfoCode" style="font-size:12px;color:var(--text-muted);margin-top:2px"></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button class="btn-outline" style="text-align:left;padding:11px 14px" onclick="closeModal('roomInfoModal'); openRenameModal()">✏ 修改群名称</button>
+        <button class="btn-outline" style="text-align:left;padding:11px 14px" onclick="closeModal('roomInfoModal'); openRoomEssenceModal()">★ 群精华 <span id="roomInfoEssenceCount" style="float:right;color:var(--text-muted)"></span></button>
+        <button class="btn-outline" style="text-align:left;padding:11px 14px" onclick="closeModal('roomInfoModal'); openRoomSearchModal()">🔍 查找聊天内容（搜索 / 视频 / 图片）</button>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-primary" onclick="closeModal('roomInfoModal')">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="roomEssenceModal" onclick="if(event.target===this) closeModal('roomEssenceModal')">
+    <div class="modal-card" style="width:500px;max-height:80vh;display:flex;flex-direction:column">
+      <div class="modal-title" id="roomEssenceTitle">群精华</div>
+      <div id="roomEssenceList" style="overflow-y:auto;display:flex;flex-direction:column;gap:10px;max-height:58vh"></div>
+      <div class="modal-actions">
+        <button class="btn-primary" onclick="closeModal('roomEssenceModal')">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="roomSearchModal" onclick="if(event.target===this) closeModal('roomSearchModal')">
+    <div class="modal-card" style="width:520px;max-height:82vh;display:flex;flex-direction:column">
+      <div class="modal-title">查找聊天内容</div>
+      <div style="display:flex;gap:8px;margin-bottom:10px">
+        <input id="roomSearchInput" placeholder="搜索文字、视频标题、作者或发送者..." oninput="renderRoomSearch()" style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:10px" />
+        <button class="btn-outline" onclick="setRoomSearchMode('videos')">视频</button>
+        <button class="btn-outline" onclick="setRoomSearchMode('images')">图片</button>
+      </div>
+      <div id="roomSearchResults" style="overflow-y:auto;display:flex;flex-direction:column;gap:8px;max-height:58vh"></div>
+      <div class="modal-actions">
+        <button class="btn-primary" onclick="closeModal('roomSearchModal')">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 整屏文字预览弹窗 -->
   <div class="modal-backdrop" id="textPreviewModal" onclick="if(event.target===this) closeModal('textPreviewModal')">
     <div style="background:#F6F7F4;width:86vw;max-width:760px;min-height:46vh;max-height:80vh;border-radius:18px;padding:36px 28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;overflow-y:auto">
@@ -973,9 +1017,17 @@
   <script>
     const DEFAULT_SUPABASE_URL = "https://hfolpjufjrbhscckbhsk.supabase.co";
     const DEFAULT_SUPABASE_KEY = "sb_publishable_VJkaQUOtlZ7zlOw7suvRgQ_lvc2RcUa";
-    const APP_VERSION = "1.7.0";
-    const APP_VERSION_CODE = 9;
+    const APP_VERSION = "1.8.0";
+    const APP_VERSION_CODE = 10;
     const CHANGELOG_RELEASES = [
+      {
+        version: "1.8.0", date: "2026-12-11", title: "B站短链修复、深色气泡菜单、撤回、群精华与聊天搜索",
+        highlights: [
+          "修复 B 站短链（https://b23.tv/...）被当成普通消息发出的问题",
+          "移动端长按消息操作全面改版为深色悬浮气泡菜单（Popconfirm），新增撤回消息与群精华",
+          "频道右上角改为「···」聊天信息入口，集成修改群名称、群精华、查找聊天内容（含视频/图片分类浏览）"
+        ]
+      },
       {
         version: "1.7.0", date: "2026-12-11", title: "自动/手动检查更新与双通道下载",
         highlights: [
@@ -1073,7 +1125,7 @@
 
     function extractDouyinUrl(text) {
       if (!text) return null;
-      const m = text.match(/https?:\/\/[^\s"'<>]+(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*/i);
+      const m = text.match(/https?:\/\/[^\s"'<>]*(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*/i);
       if (m) return m[0].replace(/[，。！？、）】》)\]]+$/, "");
       const bv = text.match(/\bBV[0-9A-Za-z]{10}\b/);
       return bv ? `https://www.bilibili.com/video/${bv[0]}` : null;
@@ -1326,7 +1378,7 @@
           event: "phx_join",
           payload: {
             config: {
-              postgres_changes: [{ event: "INSERT", schema: "public", table: "messages", filter: `room_id=eq.${roomId}` }]
+              postgres_changes: [{ event: "*", schema: "public", table: "messages", filter: `room_id=eq.${roomId}` }]
             }
           },
           ref: "1"
@@ -1343,7 +1395,11 @@
           const data = JSON.parse(ev.data);
           if (data.event === "postgres_changes" && data.payload?.data?.record) {
             const msg = data.payload.data.record;
-            if (!state.messages.some(m => m.id === msg.id)) {
+            const idx = state.messages.findIndex(m => m.id === msg.id);
+            if (idx >= 0) {
+              state.messages[idx] = msg;
+              renderMessages(false);
+            } else {
               state.messages.push(msg);
               renderMessages(true);
             }
@@ -1402,8 +1458,15 @@
         return;
       }
       area.innerHTML = "";
-      const videoMsgs = state.messages.filter(x => x.msg_type === "douyin" && x.douyin_meta);
+      const videoMsgs = state.messages.filter(x => !x.is_recalled && x.msg_type === "douyin" && x.douyin_meta);
       for (const msg of state.messages) {
+        if (msg.is_recalled) {
+          const rec = document.createElement("div");
+          rec.style.cssText = "text-align:center;font-size:12px;color:var(--text-muted);padding:4px 0";
+          rec.textContent = `${msg.sender_name || "成员"} 撤回了一条消息`;
+          area.appendChild(rec);
+          continue;
+        }
         const isMine = state.user && msg.sender_id === state.user.id;
         const row = document.createElement("div");
         row.className = `msg-row ${isMine ? "mine" : "other"}`;
@@ -1412,7 +1475,7 @@
         const sender = document.createElement("div");
         sender.className = "msg-sender";
         const nameSpan = document.createElement("span");
-        nameSpan.textContent = msg.sender_name || "匿名";
+        nameSpan.textContent = (msg.sender_name || "匿名") + (msg.is_essence ? " ★精华" : "");
         sender.appendChild(nameSpan);
 
         const ops = document.createElement("span");
@@ -1432,6 +1495,20 @@
             copyText(msg.msg_type === "douyin" ? (msg.douyin_meta?.raw_url || "") : (msg.content || ""));
           };
           ops.appendChild(cpBtn);
+        }
+        const essBtn = document.createElement("button");
+        essBtn.className = "msg-op-btn";
+        essBtn.textContent = msg.is_essence ? "取消精华" : "精华";
+        essBtn.onclick = (e) => { e.stopPropagation(); toggleEssence(msg); };
+        ops.appendChild(essBtn);
+
+        if (isMine) {
+          const recBtn = document.createElement("button");
+          recBtn.className = "msg-op-btn";
+          recBtn.style.color = "var(--danger)";
+          recBtn.textContent = "撤回";
+          recBtn.onclick = (e) => { e.stopPropagation(); recallMessage(msg); };
+          ops.appendChild(recBtn);
         }
         sender.appendChild(ops);
         row.appendChild(sender);
@@ -1549,6 +1626,139 @@
       const pop = document.getElementById("locatePopover");
       if (pop) pop.style.display = "none";
     });
+
+    async function recallMessage(msg) {
+      try {
+        const res = await fetch(`${state.supaUrl}/rest/v1/messages?id=eq.${msg.id}`, {
+          method: "PATCH",
+          headers: supaHeaders({ "Content-Type": "application/json", "Prefer": "return=representation" }),
+          body: JSON.stringify({ is_recalled: true, is_essence: false })
+        });
+        if (!res.ok) throw new Error("撤回失败");
+        const updated = (await res.json())[0];
+        const idx = state.messages.findIndex(m => m.id === updated.id);
+        if (idx >= 0) state.messages[idx] = updated;
+        renderMessages(false);
+        showToast("已撤回消息");
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function toggleEssence(msg) {
+      const next = !msg.is_essence;
+      try {
+        const res = await fetch(`${state.supaUrl}/rest/v1/messages?id=eq.${msg.id}`, {
+          method: "PATCH",
+          headers: supaHeaders({ "Content-Type": "application/json", "Prefer": "return=representation" }),
+          body: JSON.stringify({ is_essence: next, essence_by: next ? (state.user?.nickname || "成员") : "" })
+        });
+        if (!res.ok) throw new Error("操作精华失败");
+        const updated = (await res.json())[0];
+        const idx = state.messages.findIndex(m => m.id === updated.id);
+        if (idx >= 0) state.messages[idx] = updated;
+        renderMessages(false);
+        showToast(next ? "已设为群精华" : "已移出群精华");
+      } catch (e) { showToast(e.message); }
+    }
+
+    function openRoomInfoModal() {
+      if (!state.activeRoom) return;
+      document.getElementById("roomInfoName").textContent = state.activeRoom.name;
+      document.getElementById("roomInfoCode").textContent = `房间暗号：${state.activeRoom.code}`;
+      const cnt = state.messages.filter(m => m.is_essence && !m.is_recalled).length;
+      document.getElementById("roomInfoEssenceCount").textContent = cnt ? `${cnt} 条` : "暂无";
+      openModal("roomInfoModal");
+    }
+
+    function openRoomEssenceModal() {
+      const list = state.messages.filter(m => m.is_essence && !m.is_recalled).slice().reverse();
+      document.getElementById("roomEssenceTitle").textContent = `群精华 (${list.length})`;
+      const box = document.getElementById("roomEssenceList");
+      if (!list.length) {
+        box.innerHTML = `<div style="text-align:center;color:var(--text-muted);padding:24px">暂无群精华</div>`;
+      } else {
+        const videoMsgs = state.messages.filter(x => !x.is_recalled && x.msg_type === "douyin" && x.douyin_meta);
+        box.innerHTML = "";
+        for (const m of list) {
+          const card = document.createElement("div");
+          card.style.cssText = "background:var(--surface-alt);border-radius:10px;padding:10px 12px;cursor:pointer";
+          const preview = m.msg_type === "douyin" ? `[视频] ${m.douyin_meta?.title || ""}` : (m.msg_type === "image" ? "[图片]" : (m.content || ""));
+          card.innerHTML = `<div style="font-size:12px;color:var(--primary);font-weight:600">${escapeHtml(m.sender_name || "匿名")} ${m.essence_by ? `<span style="color:var(--text-muted);font-weight:400">· ${escapeHtml(m.essence_by)} 设精</span>` : ""}</div><div style="font-size:13px;margin-top:4px">${escapeHtml(preview)}</div>`;
+          card.onclick = () => {
+            closeModal("roomEssenceModal");
+            if (m.msg_type === "douyin" && m.douyin_meta) {
+              const idx = Math.max(0, videoMsgs.findIndex(v => v.id === m.id));
+              openPlaylist(videoMsgs.map(v => v.douyin_meta), idx);
+            } else if (m.msg_type === "image" && m.image_url) {
+              document.getElementById("imgPreviewEl").src = m.image_url;
+              openModal("imgPreviewModal");
+            } else {
+              locateOriginalMessage({ id: m.id });
+            }
+          };
+          box.appendChild(card);
+        }
+      }
+      openModal("roomEssenceModal");
+    }
+
+    let roomSearchMode = "all";
+    function openRoomSearchModal() {
+      roomSearchMode = "all";
+      document.getElementById("roomSearchInput").value = "";
+      renderRoomSearch();
+      openModal("roomSearchModal");
+    }
+    function setRoomSearchMode(mode) {
+      roomSearchMode = mode;
+      document.getElementById("roomSearchInput").value = "";
+      renderRoomSearch();
+    }
+    function renderRoomSearch() {
+      const q = document.getElementById("roomSearchInput").value.trim().toLowerCase();
+      const box = document.getElementById("roomSearchResults");
+      const valid = state.messages.filter(m => !m.is_recalled).slice().reverse();
+      const videoMsgs = state.messages.filter(x => !x.is_recalled && x.msg_type === "douyin" && x.douyin_meta);
+      let list = [];
+      if (q) {
+        list = valid.filter(m =>
+          (m.content || "").toLowerCase().includes(q) ||
+          (m.sender_name || "").toLowerCase().includes(q) ||
+          (m.douyin_meta?.title || "").toLowerCase().includes(q) ||
+          (m.douyin_meta?.author || "").toLowerCase().includes(q)
+        );
+      } else if (roomSearchMode === "videos") {
+        list = valid.filter(m => m.msg_type === "douyin" && m.douyin_meta);
+      } else if (roomSearchMode === "images") {
+        list = valid.filter(m => m.msg_type === "image" && m.image_url);
+      } else {
+        box.innerHTML = `<div style="text-align:center;color:var(--text-muted);padding:20px;font-size:13px">输入关键词搜索，或点击右上角「视频」「图片」分类浏览</div>`;
+        return;
+      }
+      if (!list.length) {
+        box.innerHTML = `<div style="text-align:center;color:var(--text-muted);padding:20px;font-size:13px">未找到匹配内容</div>`;
+        return;
+      }
+      box.innerHTML = "";
+      for (const m of list) {
+        const item = document.createElement("div");
+        item.style.cssText = "background:var(--surface-alt);border-radius:10px;padding:10px 12px;cursor:pointer";
+        const text = m.msg_type === "douyin" ? `[视频] ${m.douyin_meta?.title || ""} (@${m.douyin_meta?.author || ""})` : (m.msg_type === "image" ? "[图片]" : (m.content || ""));
+        item.innerHTML = `<div style="font-size:12px;color:var(--primary);font-weight:600">${escapeHtml(m.sender_name || "匿名")}</div><div style="font-size:13px;margin-top:3px">${escapeHtml(text)}</div>`;
+        item.onclick = () => {
+          closeModal("roomSearchModal");
+          if (m.msg_type === "douyin" && m.douyin_meta) {
+            const idx = Math.max(0, videoMsgs.findIndex(v => v.id === m.id));
+            openPlaylist(videoMsgs.map(v => v.douyin_meta), idx);
+          } else if (m.msg_type === "image" && m.image_url) {
+            document.getElementById("imgPreviewEl").src = m.image_url;
+            openModal("imgPreviewModal");
+          } else {
+            locateOriginalMessage({ id: m.id });
+          }
+        };
+        box.appendChild(item);
+      }
+    }
 
     async function parseDouyin(url = "", awemeId = "") {
       const res = await fetch(`${state.supaUrl}/functions/v1/parse-douyin`, {

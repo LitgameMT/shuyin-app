@@ -70,6 +70,9 @@ data class ChatMessage(
     @SerialName("image_url") val imageUrl: String? = null,
     @SerialName("douyin_meta") val douyinMeta: DouyinMeta? = null,
     @SerialName("reply_to") val replyTo: ReplyMeta? = null,
+    @SerialName("is_essence") val isEssence: Boolean = false,
+    @SerialName("essence_by") val essenceBy: String = "",
+    @SerialName("is_recalled") val isRecalled: Boolean = false,
     @SerialName("created_at") val createdAt: String = ""
 ) {
     fun toReplyMeta(): ReplyMeta {
@@ -139,7 +142,7 @@ data class AppRelease(
 
 object DouyinLinkDetector {
     private val regex = Regex(
-        """https?://[^\s"'<>]+(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*""",
+        """https?://[^\s"'<>]*(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*""",
         RegexOption.IGNORE_CASE
     )
     private val bvRegex = Regex("""\bBV[0-9A-Za-z]{10}\b""")
