@@ -397,6 +397,36 @@
     .drawer-item:last-child { border-bottom: none; }
     .drawer-item:hover { background: #f8faf9; }
     .drawer-item-sub { font-size: 12px; color: var(--text-muted); }
+    .switch-wrap {
+      position: relative;
+      display: inline-block;
+      width: 40px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+    .switch-wrap input { opacity: 0; width: 0; height: 0; }
+    .switch-slider {
+      position: absolute;
+      inset: 0;
+      background: #CFD6D2;
+      border-radius: 22px;
+      transition: background 0.2s;
+      cursor: pointer;
+    }
+    .switch-slider::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 2px;
+      top: 2px;
+      background: #fff;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+      transition: transform 0.2s;
+    }
+    .switch-wrap input:checked + .switch-slider { background: var(--primary); }
+    .switch-wrap input:checked + .switch-slider::before { transform: translateX(18px); }
     .reply-bar {
       background: var(--surface-alt);
       color: var(--text-muted);
@@ -1122,7 +1152,7 @@
     <div class="drawer-panel">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px">
         <span style="background:#fff;padding:7px 14px;border-radius:20px;font-weight:600;font-size:14px">⚙ 设置</span>
-        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v1.9.1</span>
+        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v1.9.2</span>
       </div>
       <div class="drawer-card">
         <button class="drawer-item" onclick="closeSettingsDrawer(); openAccountSettings()">
@@ -1131,9 +1161,21 @@
         </button>
       </div>
       <div class="drawer-card">
+        <div class="drawer-item" style="cursor:default">
+          <div style="display:flex;flex-direction:column;gap:2px;padding-right:10px">
+            <span>📌 关闭窗口后留在系统托盘</span>
+            <span id="trayHintSub" style="font-size:11px;color:var(--text-muted);font-weight:400">开启后点击关闭按钮将最小化到右下角托盘</span>
+          </div>
+          <label class="switch-wrap">
+            <input type="checkbox" id="closeToTraySwitch" onchange="toggleCloseToTray(this.checked)" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+      </div>
+      <div class="drawer-card">
         <button class="drawer-item" onclick="closeSettingsDrawer(); openChangelogModal()">
           <span>📜 更新日志</span>
-          <span class="drawer-item-sub">v1.9.1 ›</span>
+          <span class="drawer-item-sub">v1.9.2 ›</span>
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); openCacheModal()">
           <span>🧹 缓存设置</span>
@@ -1141,7 +1183,7 @@
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); checkAppUpdate(true)">
           <span>🔄 检查更新</span>
-          <span class="drawer-item-sub" id="drawerUpdateSub">v1.9.1 ›</span>
+          <span class="drawer-item-sub" id="drawerUpdateSub">v1.9.2 ›</span>
         </button>
       </div>
       <div style="margin-top:auto;text-align:center;font-size:11px;color:var(--text-muted)">鼠音 · 轻量全平台聚合播放轻社交软件</div>
@@ -1351,9 +1393,17 @@
   <script>
     const DEFAULT_SUPABASE_URL = "https://hfolpjufjrbhscckbhsk.supabase.co";
     const DEFAULT_SUPABASE_KEY = "sb_publishable_VJkaQUOtlZ7zlOw7suvRgQ_lvc2RcUa";
-    const APP_VERSION = "1.9.1";
-    const APP_VERSION_CODE = 12;
+    const APP_VERSION = "1.9.2";
+    const APP_VERSION_CODE = 13;
     const CHANGELOG_RELEASES = [
+      {
+        version: "1.9.2", date: "2026-12-11", title: "Windows 原生托盘桌面端与关闭驻留开关",
+        highlights: [
+          "设置抽屉新增「关闭窗口后留在系统托盘」开关，支持自由选择关闭时缩进系统托盘或直接退出",
+          "推出轻量级 Windows 原生桌面壳「鼠音电脑版.exe」（内置 WebView2 + 系统托盘图标），双击托盘图标秒恢复窗口、右键菜单一键退出",
+          "绿色包继续保留 index.html，鸿蒙电脑 / Mac 浏览器直开完全兼容"
+        ]
+      },
       {
         version: "1.9.1", date: "2026-12-11", title: "电脑端全面升级：B站风格播放器、长按倍速与图文引用",
         highlights: [
@@ -2804,9 +2854,52 @@
       return `${(b / (1024 * 1024)).toFixed(2)} MB`;
     }
 
+    function isNativeDesktopHost() {
+      return !!(window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function");
+    }
+
+    function syncCloseToTrayToHost(enabled) {
+      if (isNativeDesktopHost()) {
+        try {
+          window.chrome.webview.postMessage(JSON.stringify({ type: "setCloseToTray", enabled: !!enabled }));
+        } catch {}
+      }
+    }
+
+    function initCloseToTraySetting() {
+      const saved = localStorage.getItem("shuyin_close_to_tray");
+      const enabled = saved === null ? true : saved === "1";
+      const sw = document.getElementById("closeToTraySwitch");
+      if (sw) sw.checked = enabled;
+      const hint = document.getElementById("trayHintSub");
+      if (hint) {
+        hint.textContent = isNativeDesktopHost()
+          ? (enabled ? "点击关闭按钮将最小化到右下角系统托盘" : "点击关闭按钮将直接退出程序")
+          : "需通过 Windows「鼠音电脑版.exe」运行生效";
+      }
+      syncCloseToTrayToHost(enabled);
+    }
+
+    function toggleCloseToTray(enabled) {
+      localStorage.setItem("shuyin_close_to_tray", enabled ? "1" : "0");
+      syncCloseToTrayToHost(enabled);
+      const hint = document.getElementById("trayHintSub");
+      if (hint) {
+        hint.textContent = isNativeDesktopHost()
+          ? (enabled ? "点击关闭按钮将最小化到右下角系统托盘" : "点击关闭按钮将直接退出程序")
+          : "需通过 Windows「鼠音电脑版.exe」运行生效";
+      }
+      if (isNativeDesktopHost()) {
+        showToast(enabled ? "已开启：关闭窗口后留在系统托盘" : "已关闭：关闭窗口时将直接退出");
+      } else {
+        showToast("设置已保存（通过 Windows 鼠音电脑版.exe 打开时生效）");
+      }
+    }
+
     function openSettings() {
       document.getElementById("drawerAccountSub").textContent = state.user ? `@${state.user.username} ›` : "未登录 ›";
       document.getElementById("drawerCacheSub").textContent = `${formatBytes(computeLocalCacheBytes())} ›`;
+      initCloseToTraySetting();
       document.getElementById("settingsDrawer").classList.add("open");
     }
 
@@ -3030,6 +3123,7 @@
 
     // 启动初始化
     updateUserUI();
+    initCloseToTraySetting();
     checkVersionUpdateNotice();
     checkAppUpdate(false);
     if (!state.user) {
