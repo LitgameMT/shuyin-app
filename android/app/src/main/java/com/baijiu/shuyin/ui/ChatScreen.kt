@@ -8,9 +8,15 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,14 +76,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.baijiu.shuyin.data.ChatMessage
@@ -88,7 +99,13 @@ import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.ReplyMeta
 import com.baijiu.shuyin.data.Room
 import com.baijiu.shuyin.data.SupabaseRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private data class FullscreenTextPreview(
+    val senderName: String,
+    val text: String
+)
 
 private const val COVER_UA =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
@@ -120,6 +137,8 @@ fun ChatScreen(
     var replyingTo by remember { mutableStateOf<ReplyMeta?>(null) }
     var actionTargetMsg by remember { mutableStateOf<ChatMessage?>(null) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
+    var previewTextTarget by remember { mutableStateOf<FullscreenTextPreview?>(null) }
+    var highlightedMsgId by remember { mutableStateOf<String?>(null) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var isSavingImage by remember { mutableStateOf(false) }
 
@@ -143,6 +162,53 @@ fun ChatScreen(
         if (entries.isEmpty()) return
         val idx = videoMsgs.indexOfFirst { it.id == clickedMsg.id }.coerceAtLeast(0)
         onOpenPlaylist(PlayerPlaylist(entries = entries, initialIndex = idx, roomId = room.id))
+    }
+
+    fun handleClickReply(reply: ReplyMeta) {
+        val orig = messages.firstOrNull { it.id == reply.id }
+        val targetType = orig?.msgType ?: reply.msgType
+        when (targetType) {
+            "douyin" -> {
+                if (orig?.douyinMeta != null) {
+                    openVideoFromMessage(orig)
+                } else {
+                    Toast.makeText(context, "该引用视频较早，暂未在当前历史记录中", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            "image" -> {
+                val url = orig?.imageUrl
+                if (!url.isNullOrBlank()) {
+                    previewImageUrl = url
+                } else {
+                    Toast.makeText(context, "该引用图片较早，暂未在当前历史记录中", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            else -> {
+                val fullText = orig?.content?.takeIf { it.isNotBlank() } ?: reply.preview
+                previewTextTarget = FullscreenTextPreview(
+                    senderName = orig?.senderName?.ifBlank { reply.senderName } ?: reply.senderName,
+                    text = fullText
+                )
+            }
+        }
+    }
+
+    fun locateOriginalMessage(reply: ReplyMeta) {
+        val idx = messages.indexOfFirst { it.id == reply.id }
+        if (idx < 0) {
+            Toast.makeText(context, "原文消息较早，不在当前已加载记录中", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch {
+            listState.animateScrollToItem(idx)
+            highlightedMsgId = reply.id
+            delay(1800)
+            if (highlightedMsgId == reply.id) {
+                highlightedMsgId = null
+            }
+        }
     }
 
     fun copyToClipboard(label: String, text: String) {
@@ -265,8 +331,11 @@ fun ChatScreen(
                             MessageItemRow(
                                 message = msg,
                                 isMine = msg.senderId == mySenderId,
+                                isHighlighted = highlightedMsgId == msg.id,
                                 onClickVideo = { openVideoFromMessage(msg) },
                                 onPreviewImage = { previewImageUrl = it },
+                                onClickReply = { handleClickReply(it) },
+                                onLocateReply = { locateOriginalMessage(it) },
                                 onLongPress = { actionTargetMsg = msg }
                             )
                         }
@@ -539,6 +608,62 @@ fun ChatScreen(
         }
     }
 
+    // 整屏显示引用文字弹窗（单击关闭，长按复制全文）
+    if (previewTextTarget != null) {
+        val targetText = previewTextTarget!!
+        Dialog(
+            onDismissRequest = { previewTextTarget = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFF6F7F4))
+                    .combinedClickable(
+                        onClick = { previewTextTarget = null },
+                        onLongClick = { copyToClipboard("shuyin_quote_text", targetText.text) }
+                    )
+                    .padding(horizontal = 28.dp, vertical = 48.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = targetText.text,
+                        fontSize = 24.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF1B1F1D),
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "来自 ${targetText.senderName}",
+                        fontSize = 13.sp,
+                        color = Color(0xFF5A6660)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "长按复制文字 · 单击任意处关闭",
+                        fontSize = 11.sp,
+                        color = Color(0xFF8A948E)
+                    )
+                }
+            }
+        }
+    }
+
     // 修改频道名称弹窗
     if (showRenameDialog) {
         var nameInput by remember(currentRoom.name) { mutableStateOf(currentRoom.name) }
@@ -589,12 +714,26 @@ fun ChatScreen(
 private fun MessageItemRow(
     message: ChatMessage,
     isMine: Boolean,
+    isHighlighted: Boolean,
     onClickVideo: () -> Unit,
     onPreviewImage: (String) -> Unit,
+    onClickReply: (ReplyMeta) -> Unit,
+    onLocateReply: (ReplyMeta) -> Unit,
     onLongPress: () -> Unit
 ) {
+    val highlightBg by animateColorAsState(
+        targetValue = if (isHighlighted) Color(0xFF2D5A4C).copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 360),
+        label = "msg_highlight"
+    )
+    var showLocatePopup by remember(message.id) { mutableStateOf(false) }
+
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(highlightBg)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
     ) {
         Text(
@@ -604,23 +743,72 @@ private fun MessageItemRow(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
 
-        // 引用块（若该消息引用了另一条会话/视频）
+        // 引用块（单击直接看视频/大图/整屏文字，长按弹出白色气泡「定位到原文位置」）
         if (message.replyTo != null) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                modifier = Modifier
-                    .padding(bottom = 4.dp)
-                    .widthIn(max = 260.dp)
-            ) {
-                Text(
-                    text = "回复 ${message.replyTo.senderName}：${message.replyTo.preview}",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                )
+            val reply = message.replyTo
+            Box {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.90f),
+                    modifier = Modifier
+                        .padding(bottom = 4.dp)
+                        .widthIn(max = 260.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .combinedClickable(
+                            onClick = { onClickReply(reply) },
+                            onLongClick = { showLocatePopup = true }
+                        )
+                ) {
+                    Text(
+                        text = "回复 ${reply.senderName}：${reply.preview}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
+                }
+
+                if (showLocatePopup) {
+                    Popup(
+                        alignment = Alignment.TopCenter,
+                        offset = IntOffset(0, -132),
+                        onDismissRequest = { showLocatePopup = false },
+                        properties = PopupProperties(focusable = true)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White,
+                                shadowElevation = 8.dp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        showLocatePopup = false
+                                        onLocateReply(reply)
+                                    }
+                            ) {
+                                Text(
+                                    text = "定位到原文位置",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF1B1F1D),
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp)
+                                )
+                            }
+                            // 气泡底部向下指示小三角
+                            Canvas(modifier = Modifier.size(width = 14.dp, height = 7.dp)) {
+                                val triangle = Path().apply {
+                                    moveTo(0f, 0f)
+                                    lineTo(size.width, 0f)
+                                    lineTo(size.width / 2f, size.height)
+                                    close()
+                                }
+                                drawPath(path = triangle, color = Color.White)
+                            }
+                        }
+                    }
+                }
             }
         }
 

@@ -127,6 +127,7 @@ import com.baijiu.shuyin.data.DouyinMeta
 import com.baijiu.shuyin.data.PlayerEntry
 import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.ReplyMeta
+import com.baijiu.shuyin.data.ShuyinCacheManager
 import com.baijiu.shuyin.data.SupabaseRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -142,7 +143,12 @@ fun PlayerScreen(
     onBack: () -> Unit
 ) {
     val entries = remember(playlist) {
-        mutableStateListOf<PlayerEntry>().apply { addAll(playlist.entries) }
+        mutableStateListOf<PlayerEntry>().apply {
+            playlist.entries.forEach { e ->
+                val cachedMeta = repo.getCachedVideoMeta(e.meta.rawUrl, e.meta.awemeId)
+                add(if (cachedMeta != null) e.copy(meta = cachedMeta) else e)
+            }
+        }
     }
     if (entries.isEmpty()) return
 
@@ -387,8 +393,11 @@ private fun VideoPlayerPage(
                 "Referer" to "https://www.douyin.com/"
             )
         }
-        val dataSourceFactory = OkHttpDataSource.Factory(repo.httpClient)
-            .setDefaultRequestProperties(headers)
+        val dataSourceFactory = ShuyinCacheManager.createCachedDataSourceFactory(
+            context = context,
+            httpClient = repo.httpClient,
+            headers = headers
+        )
 
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
@@ -397,10 +406,21 @@ private fun VideoPlayerPage(
                 repeatMode = if (autoPlayNext) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
                 playWhenReady = isActive
                 if (meta.playUrl.isNotBlank()) {
-                    setMediaItem(MediaItem.fromUri(meta.playUrl))
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(meta.playUrl)
+                        .setCustomCacheKey(ShuyinCacheManager.stableVideoCacheKey(meta))
+                        .build()
+                    setMediaItem(mediaItem)
                     prepare()
                 }
             }
+    }
+
+    // 播放时若本地无评论缓存，后台静默预加载评论，点评论区直接秒出
+    LaunchedEffect(isActive, meta.awemeId, meta.rawUrl) {
+        if (isActive && repo.getCachedDouyinComments(meta.rawUrl, meta.awemeId) == null) {
+            runCatching { repo.fetchDouyinComments(urlOrText = meta.rawUrl, awemeId = meta.awemeId) }
+        }
     }
 
     // 同步自动连播模式
@@ -1400,15 +1420,22 @@ private fun GalleryPlayerPage(
             null
         } else {
             val headers = meta.playHeaders.ifEmpty { mapOf("User-Agent" to DEFAULT_MOBILE_UA) }
-            val dataSourceFactory = OkHttpDataSource.Factory(repo.httpClient)
-                .setDefaultRequestProperties(headers)
+            val dataSourceFactory = ShuyinCacheManager.createCachedDataSourceFactory(
+                context = context,
+                httpClient = repo.httpClient,
+                headers = headers
+            )
             ExoPlayer.Builder(context)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
                 .build()
                 .apply {
                     repeatMode = Player.REPEAT_MODE_ONE
                     playWhenReady = isActive
-                    setMediaItem(MediaItem.fromUri(meta.musicUrl))
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(meta.musicUrl)
+                        .setCustomCacheKey("bgm_" + ShuyinCacheManager.stableVideoCacheKey(meta))
+                        .build()
+                    setMediaItem(mediaItem)
                     prepare()
                 }
         }
@@ -1622,17 +1649,45 @@ private fun CommentsBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var comments by remember { mutableStateOf<List<DouyinComment>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    val cachedEntry = remember(meta.awemeId, meta.rawUrl) {
+        repo.getCachedDouyinComments(meta.rawUrl, meta.awemeId)
+    }
+    var comments by remember(meta.awemeId, meta.rawUrl) {
+        mutableStateOf<List<DouyinComment>>(cachedEntry?.comments.orEmpty())
+    }
+    var isLoading by remember(meta.awemeId, meta.rawUrl) {
+        mutableStateOf(cachedEntry == null)
+    }
+    var isRefreshing by remember { mutableStateOf(false) }
     var errMsg by remember { mutableStateOf<String?>(null) }
 
+    fun loadComments(force: Boolean) {
+        scope.launch {
+            if (force) {
+                isRefreshing = true
+            } else if (comments.isEmpty()) {
+                isLoading = true
+            }
+            errMsg = null
+            repo.fetchDouyinComments(
+                urlOrText = meta.rawUrl,
+                awemeId = meta.awemeId,
+                forceRefresh = force
+            )
+                .onSuccess { comments = it }
+                .onFailure {
+                    if (comments.isEmpty()) errMsg = it.message ?: "加载评论失败"
+                }
+            isLoading = false
+            isRefreshing = false
+        }
+    }
+
     LaunchedEffect(meta.awemeId, meta.rawUrl) {
-        isLoading = true
-        errMsg = null
-        repo.fetchDouyinComments(urlOrText = meta.rawUrl, awemeId = meta.awemeId)
-            .onSuccess { comments = it }
-            .onFailure { errMsg = it.message ?: "加载评论失败" }
-        isLoading = false
+        if (cachedEntry == null) {
+            loadComments(force = false)
+        }
     }
 
     ModalBottomSheet(
@@ -1646,13 +1701,34 @@ private fun CommentsBottomSheet(
                 .fillMaxHeight(0.7f)
                 .navigationBarsPadding()
         ) {
-            Text(
-                text = "精选评论" + if (!isLoading && errMsg == null) " (${comments.size})" else "",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF1B1F1D),
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "精选评论" + if (!isLoading && errMsg == null) " (${comments.size})" else "",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1B1F1D)
+                )
+                IconButton(
+                    enabled = !isRefreshing && !isLoading,
+                    onClick = { loadComments(force = true) }
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "刷新评论",
+                            tint = Color(0xFF2D5A4C)
+                        )
+                    }
+                }
+            }
             HorizontalDivider(color = Color(0xFFDCE2DC))
 
             when {

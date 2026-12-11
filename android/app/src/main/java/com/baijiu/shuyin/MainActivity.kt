@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.baijiu.shuyin.data.ChangelogData
 import com.baijiu.shuyin.data.DouyinLinkDetector
 import com.baijiu.shuyin.data.DouyinMeta
 import com.baijiu.shuyin.data.LocalPrefs
@@ -44,9 +46,15 @@ import com.baijiu.shuyin.data.PlayerEntry
 import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.Room
 import com.baijiu.shuyin.data.SupabaseRepository
+import com.baijiu.shuyin.ui.AccountSettingsScreen
+import com.baijiu.shuyin.ui.CacheSettingsScreen
+import com.baijiu.shuyin.ui.ChangelogScreen
 import com.baijiu.shuyin.ui.ChatScreen
 import com.baijiu.shuyin.ui.HomeScreen
 import com.baijiu.shuyin.ui.PlayerScreen
+import com.baijiu.shuyin.ui.SettingsDrawerOverlay
+import com.baijiu.shuyin.ui.SettingsPage
+import com.baijiu.shuyin.ui.UpdateAnnouncementModal
 import com.baijiu.shuyin.ui.theme.ShuyinTheme
 import kotlinx.coroutines.launch
 
@@ -138,12 +146,22 @@ private fun ShuyinRoot(
     var rooms by remember { mutableStateOf(prefs.getSavedRooms()) }
     var activeRoom by remember { mutableStateOf<Room?>(null) }
     var activePlaylist by remember { mutableStateOf<PlayerPlaylist?>(null) }
+    var showSettingsDrawer by remember { mutableStateOf(false) }
+    var activeSettingsPage by remember { mutableStateOf<SettingsPage?>(null) }
+    var userRefreshKey by remember { mutableIntStateOf(0) }
+    var forceAuthDialogKey by remember { mutableIntStateOf(0) }
+    var showUpdateModal by remember {
+        mutableStateOf(BuildConfig.VERSION_CODE > prefs.getLastSeenVersionCode())
+    }
 
-    BackHandler(enabled = activePlaylist != null || activeRoom != null) {
-        if (activePlaylist != null) {
-            activePlaylist = null
-        } else if (activeRoom != null) {
-            activeRoom = null
+    BackHandler(
+        enabled = activePlaylist != null || activeSettingsPage != null || showSettingsDrawer || activeRoom != null
+    ) {
+        when {
+            activePlaylist != null -> activePlaylist = null
+            activeSettingsPage != null -> activeSettingsPage = null
+            showSettingsDrawer -> showSettingsDrawer = false
+            activeRoom != null -> activeRoom = null
         }
     }
 
@@ -165,15 +183,52 @@ private fun ShuyinRoot(
                 prefs = prefs,
                 repo = repo,
                 rooms = rooms,
+                userRefreshKey = userRefreshKey,
+                forceAuthDialogKey = forceAuthDialogKey,
                 clipboardDouyinUrl = clipboardDouyinUrl,
                 onRoomsChanged = { rooms = prefs.getSavedRooms() },
+                onUserChanged = { userRefreshKey++ },
                 onOpenRoom = { activeRoom = it },
                 onOpenPlayer = { meta ->
                     activePlaylist = PlayerPlaylist(listOf(PlayerEntry(meta)), 0, roomId = null)
                 },
+                onOpenSettingsDrawer = { showSettingsDrawer = true },
                 onShareClipboardUrl = { onRequestShareUrl(it) },
                 onDismissClipboard = onDismissClipboard
             )
+        }
+
+        // 右侧滑出设置抽屉
+        SettingsDrawerOverlay(
+            visible = showSettingsDrawer,
+            currentUser = remember(userRefreshKey) { prefs.getCurrentUser() },
+            onDismiss = { showSettingsDrawer = false },
+            onSelectPage = { page -> activeSettingsPage = page }
+        )
+
+        // 设置子页面（独立页面覆盖）
+        when (activeSettingsPage) {
+            SettingsPage.ACCOUNT -> AccountSettingsScreen(
+                prefs = prefs,
+                repo = repo,
+                onUserChanged = {
+                    userRefreshKey++
+                    rooms = prefs.getSavedRooms()
+                },
+                onRequestLogin = { forceAuthDialogKey++ },
+                onBack = { activeSettingsPage = null }
+            )
+
+            SettingsPage.CHANGELOG -> ChangelogScreen(
+                onBack = { activeSettingsPage = null }
+            )
+
+            SettingsPage.CACHE -> CacheSettingsScreen(
+                repo = repo,
+                onBack = { activeSettingsPage = null }
+            )
+
+            null -> {}
         }
 
         // 播放器作为全屏叠加层覆盖在聊天页上方，返回时 ChatScreen 零销毁零重载
@@ -184,6 +239,17 @@ private fun ShuyinRoot(
                 onBack = { activePlaylist = null }
             )
         }
+    }
+
+    // 版本更新后首次启动弹出更新公告 Modal
+    if (showUpdateModal) {
+        UpdateAnnouncementModal(
+            release = ChangelogData.latest,
+            onConfirm = {
+                prefs.setLastSeenVersionCode(BuildConfig.VERSION_CODE)
+                showUpdateModal = false
+            }
+        )
     }
 
     // 接收来自抖音「分享 → 更多 → 鼠音」或剪贴板转发的投递弹窗

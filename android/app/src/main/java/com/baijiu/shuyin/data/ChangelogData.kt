@@ -1,0 +1,95 @@
+package com.baijiu.shuyin.data
+
+data class ChangelogRelease(
+    val versionName: String,
+    val versionCode: Int,
+    val date: String,
+    val title: String,
+    val highlights: List<String>
+)
+
+object ChangelogData {
+    val releases: List<ChangelogRelease> = listOf(
+        ChangelogRelease(
+            versionName = "1.6.0",
+            versionCode = 8,
+            date = "2026-12-11",
+            title = "抽屉设置、本地极速缓存与引用定位",
+            highlights = listOf(
+                "设置界面全新改版为右侧滑出抽屉，点击进入「账号信息」「更新日志」「缓存设置」独立页面",
+                "版本更新后首次进入自动弹出更新公告，随时可在更新日志中回顾历史版本",
+                "本地缓存全面升级：支持 512MB 视频流磁盘缓存、200MB 封面头像持久缓存，以及点赞与评论数据本地持久化，历史视频秒开、不重复转圈",
+                "新增缓存管理页：分类查看视频、图片、数据缓存占用，支持分类清理与一键清空",
+                "引用体验升级：点击引用块直接打开视频、全屏看图或整屏阅读文字；长按引用块弹出「定位到原文位置」，一键滚动并高亮原文"
+            )
+        ),
+        ChangelogRelease(
+            versionName = "1.5.0",
+            versionCode = 7,
+            date = "2026-12-10",
+            title = "沉浸手势、视频锐评与 B站解析支持",
+            highlights = listOf(
+                "长按视频下半屏开启 2 倍速，下滑松手即可锁定 2 倍速",
+                "长按视频上半屏呼出深色菜单：自由切倍速、清屏播放、自动连播、后台播放（默认关闭）",
+                "双指外滑进入清屏播放（带横屏全屏、±5秒快进退与倍速底栏），双指内滑退出清屏",
+                "播放页底部新增「在此处对视频锐评」，随时一键引用当前视频发到频道",
+                "新增 B站（bilibili.com / b23.tv / BV号）视频无水印解析与评论区支持"
+            )
+        ),
+        ChangelogRelease(
+            versionName = "1.4.0",
+            versionCode = 6,
+            date = "2026-12-10",
+            title = "头像补全、上下切视频与引用回复",
+            highlights = listOf(
+                "补全视频作者头像与评论区用户头像显示",
+                "支持在频道视频流中上下滑动无缝切换下一个视频",
+                "新增引用会话/视频回复、长按复制消息与点进大图长按保存到相册",
+                "引入内存缓存与播放叠加层架构，从视频返回频道零重载不转圈"
+            )
+        ),
+        ChangelogRelease(
+            versionName = "1.3.0",
+            versionCode = 5,
+            date = "2026-12-10",
+            title = "B站风格沉浸播放页与永久签名",
+            highlights = listOf(
+                "重构沉浸式播放界面为 B站风格排布，完整展示标题、简介、作者与互动数据",
+                "启用永久正式版签名证书，后续所有版本均支持无缝覆盖安装"
+            )
+        ),
+        ChangelogRelease(
+            versionName = "1.2.0",
+            versionCode = 4,
+            date = "2026-12-10",
+            title = "免登录评论区与稳定解析引擎",
+            highlights = listOf(
+                "新增免登录抖音精选评论区抽屉（含昵称、点赞数、IP属地与回复数）",
+                "升级抖音短链免 Cookie 解析引擎，绕过游客分享页风控限制"
+            )
+        ),
+        ChangelogRelease(
+            versionName = "1.1.0",
+            versionCode = 3,
+            date = "2026-12-10",
+            title = "极简账号同步与电脑绿色版",
+            highlights = listOf(
+                "新增免邮箱/免手机号的极简账号系统，手机与电脑消息统一归属、频道云端同步",
+                "推出鼠音电脑绿色版（支持 Windows 与鸿蒙电脑浏览器直开）",
+                "支持自定义频道名称与全新鼠音专属图标"
+            )
+        ),
+        ChangelogRelease(
+            versionName = "1.0.0",
+            versionCode = 1,
+            date = "2026-12-10",
+            title = "鼠音初版发布",
+            highlights = listOf(
+                "私密暗号频道聊天，支持文字、图片与抖音无水印高清视频/图集卡片",
+                "支持剪贴板自动识别抖音链接与系统「分享 → 鼠音」一键投递"
+            )
+        )
+    )
+
+    val latest: ChangelogRelease get() = releases.first()
+}

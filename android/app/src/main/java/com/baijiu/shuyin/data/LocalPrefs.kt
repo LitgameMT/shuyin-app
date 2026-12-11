@@ -99,4 +99,10 @@ class LocalPrefs(context: Context) {
     fun setLastIgnoredClipboard(url: String) {
         prefs.edit().putString("last_clipboard", url).apply()
     }
+
+    fun getLastSeenVersionCode(): Int = prefs.getInt("last_seen_version_code", 0)
+
+    fun setLastSeenVersionCode(versionCode: Int) {
+        prefs.edit().putInt("last_seen_version_code", versionCode).apply()
+    }
 }

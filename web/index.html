@@ -244,7 +244,80 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.15s;
     }
+    .reply-quote:hover { background: #dce5df; }
+    .msg-row.highlight {
+      background: rgba(45, 90, 76, 0.14);
+      border-radius: 12px;
+      padding: 6px;
+      transition: background 0.4s;
+    }
+    .locate-popover {
+      position: fixed;
+      z-index: 1200;
+      background: #fff;
+      color: var(--text);
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.18);
+      cursor: pointer;
+      display: none;
+      transform: translate(-50%, -100%);
+    }
+    .locate-popover::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      bottom: -6px;
+      transform: translateX(-50%);
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-top: 6px solid #fff;
+    }
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.35);
+      z-index: 950;
+      display: none;
+      justify-content: flex-end;
+    }
+    .drawer-backdrop.open { display: flex; }
+    .drawer-panel {
+      width: 310px;
+      max-width: 85vw;
+      height: 100%;
+      background: #F3F5F4;
+      padding: 18px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: -8px 0 28px rgba(0,0,0,0.16);
+    }
+    .drawer-card {
+      background: #fff;
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .drawer-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text);
+      border-bottom: 1px solid #f0f2f0;
+      text-align: left;
+    }
+    .drawer-item:last-child { border-bottom: none; }
+    .drawer-item:hover { background: #f8faf9; }
+    .drawer-item-sub { font-size: 12px; color: var(--text-muted); }
     .reply-bar {
       background: var(--surface-alt);
       color: var(--text-muted);
@@ -716,10 +789,37 @@
     </div>
   </div>
 
-  <!-- 设置弹窗 -->
+  <!-- 右侧设置抽屉 -->
+  <div class="drawer-backdrop" id="settingsDrawer" onclick="if(event.target===this) closeSettingsDrawer()">
+    <div class="drawer-panel">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px">
+        <span style="background:#fff;padding:7px 14px;border-radius:20px;font-weight:600;font-size:14px">⚙ 设置</span>
+        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v1.6.0</span>
+      </div>
+      <div class="drawer-card">
+        <button class="drawer-item" onclick="closeSettingsDrawer(); openAccountSettings()">
+          <span>👤 账号信息</span>
+          <span class="drawer-item-sub" id="drawerAccountSub">未登录 ›</span>
+        </button>
+      </div>
+      <div class="drawer-card">
+        <button class="drawer-item" onclick="closeSettingsDrawer(); openChangelogModal()">
+          <span>📜 更新日志</span>
+          <span class="drawer-item-sub">v1.6.0 ›</span>
+        </button>
+        <button class="drawer-item" onclick="closeSettingsDrawer(); openCacheModal()">
+          <span>🧹 缓存设置</span>
+          <span class="drawer-item-sub" id="drawerCacheSub">计算中 ›</span>
+        </button>
+      </div>
+      <div style="margin-top:auto;text-align:center;font-size:11px;color:var(--text-muted)">鼠音 Shuyin · 极简私密分享</div>
+    </div>
+  </div>
+
+  <!-- 账号信息弹窗 -->
   <div class="modal-backdrop" id="settingsModal">
     <div class="modal-card">
-      <div class="modal-title">账号与设置</div>
+      <div class="modal-title">账号信息</div>
       <div class="field">
         <label>当前账号</label>
         <input id="setAccount" disabled />
@@ -745,6 +845,59 @@
       </div>
     </div>
   </div>
+
+  <!-- 更新日志弹窗 -->
+  <div class="modal-backdrop" id="changelogModal" onclick="if(event.target===this) closeModal('changelogModal')">
+    <div class="modal-card" style="width:500px;max-height:80vh;display:flex;flex-direction:column">
+      <div class="modal-title">更新日志</div>
+      <div id="changelogList" style="overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding-right:4px"></div>
+      <div class="modal-actions">
+        <button class="btn-primary" onclick="closeModal('changelogModal')">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 缓存设置弹窗 -->
+  <div class="modal-backdrop" id="cacheModal" onclick="if(event.target===this) closeModal('cacheModal')">
+    <div class="modal-card" style="width:420px">
+      <div class="modal-title">缓存设置</div>
+      <div style="background:var(--surface-alt);border-radius:12px;padding:16px;text-align:center;margin-bottom:14px">
+        <div style="font-size:12px;color:var(--text-muted)">当前本地数据与评论缓存占用</div>
+        <div id="cacheSizeDisplay" style="font-size:26px;font-weight:700;margin-top:4px;color:var(--text)">0 KB</div>
+        <div style="font-size:11px;color:var(--text-muted);margin-top:6px">已启用流畅优先缓存：历史消息与评论秒开，不重复转圈</div>
+      </div>
+      <div class="modal-actions" style="justify-content:space-between">
+        <button class="btn-outline" onclick="closeModal('cacheModal')">关闭</button>
+        <button class="btn-primary" onclick="clearLocalCache()">清理全部缓存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 版本更新首次启动公告弹窗 -->
+  <div class="modal-backdrop" id="updateNoticeModal">
+    <div class="modal-card" style="width:460px">
+      <div class="modal-title" id="updateNoticeTitle">鼠音 v1.6.0 更新公告</div>
+      <div id="updateNoticeSubtitle" style="font-size:12px;color:var(--primary);font-weight:600;margin:-8px 0 12px"></div>
+      <div id="updateNoticeBody" style="max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.6"></div>
+      <div class="modal-actions" style="margin-top:18px">
+        <button class="btn-primary" style="width:100%;padding:11px" onclick="confirmUpdateNotice()">我知道了，进入软件</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 整屏文字预览弹窗 -->
+  <div class="modal-backdrop" id="textPreviewModal" onclick="if(event.target===this) closeModal('textPreviewModal')">
+    <div style="background:#F6F7F4;width:86vw;max-width:760px;min-height:46vh;max-height:80vh;border-radius:18px;padding:36px 28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;overflow-y:auto">
+      <div id="textPreviewBody" style="font-size:24px;line-height:1.6;font-weight:500;text-align:center;word-break:break-word;white-space:pre-wrap;color:var(--text)"></div>
+      <div id="textPreviewMeta" style="font-size:12px;color:var(--text-muted)"></div>
+      <div style="display:flex;gap:10px">
+        <button class="btn-primary" onclick="copyText(document.getElementById('textPreviewBody').textContent)">复制文字</button>
+        <button class="btn-outline" style="background:#fff" onclick="closeModal('textPreviewModal')">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="locate-popover" id="locatePopover">定位到原文位置</div>
 
   <!-- 纯净视频 / 图集播放器弹窗 -->
   <div class="modal-backdrop" id="playerModal" onclick="if(event.target===this) closePlayer()">
@@ -799,6 +952,44 @@
   <script>
     const DEFAULT_SUPABASE_URL = "https://hfolpjufjrbhscckbhsk.supabase.co";
     const DEFAULT_SUPABASE_KEY = "sb_publishable_VJkaQUOtlZ7zlOw7suvRgQ_lvc2RcUa";
+    const APP_VERSION = "1.6.0";
+    const CHANGELOG_RELEASES = [
+      {
+        version: "1.6.0", date: "2026-12-11", title: "抽屉设置、本地极速缓存与引用定位",
+        highlights: [
+          "设置界面改版为右侧滑出抽屉，分为「账号信息」「更新日志」「缓存设置」",
+          "版本更新后首次进入自动弹出更新公告弹窗，历史更新同步收录在更新日志",
+          "本地缓存全面优化：历史消息、点赞与评论数据持久化缓存，回看秒开不转圈",
+          "引用体验升级：点击引用块直接打开视频、大图或整屏阅读文字；右键/长按引用块可「定位到原文位置」"
+        ]
+      },
+      {
+        version: "1.5.0", date: "2026-12-10", title: "沉浸手势、视频锐评与 B站解析支持",
+        highlights: [
+          "新增 B站（bilibili.com / b23.tv / BV号）视频无水印解析与评论区支持",
+          "移动端支持长按 2 倍速锁定、长按菜单、双指清屏与底部直接视频锐评"
+        ]
+      },
+      {
+        version: "1.4.0", date: "2026-12-10", title: "头像补全、上下切视频与引用回复",
+        highlights: [
+          "补全视频作者头像与评论区用户头像显示",
+          "支持在频道视频流中上下键/滑动无缝切换视频，新增引用回复与图片保存"
+        ]
+      },
+      {
+        version: "1.3.0", date: "2026-12-10", title: "B站风格沉浸播放页与永久签名",
+        highlights: ["播放页完整展示标题、简介、作者与互动数据，启用永久正式签名"]
+      },
+      {
+        version: "1.2.0", date: "2026-12-10", title: "免登录评论区与稳定解析引擎",
+        highlights: ["新增免登录抖音精选评论区，升级免 Cookie 解析引擎绕过风控"]
+      },
+      {
+        version: "1.1.0", date: "2026-12-10", title: "极简账号同步与电脑绿色版",
+        highlights: ["免邮箱极简账号多端互通，推出鼠音电脑绿色版与自定义频道名"]
+      }
+    ];
 
     let state = {
       user: JSON.parse(localStorage.getItem("shuyin_user") || "null"),
@@ -1063,6 +1254,17 @@
 
     async function loadMessages() {
       if (!state.activeRoom) return;
+      const cacheKey = `shuyin_cache_room_${state.activeRoom.id}`;
+      if (!state.messages.length) {
+        try {
+          const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
+          if (Array.isArray(cached) && cached.length) {
+            state.messages = cached;
+            state.roomCache[state.activeRoom.id] = cached;
+            renderMessages(true);
+          }
+        } catch {}
+      }
       try {
         const res = await fetch(
           `${state.supaUrl}/rest/v1/messages?room_id=eq.${state.activeRoom.id}&order=created_at.asc&limit=120`,
@@ -1070,9 +1272,10 @@
         );
         state.messages = await res.json();
         state.roomCache[state.activeRoom.id] = state.messages;
+        try { localStorage.setItem(cacheKey, JSON.stringify(state.messages)); } catch {}
         renderMessages(true);
       } catch (e) {
-        showToast("拉取消息失败");
+        if (!state.messages.length) showToast("拉取消息失败");
       }
     }
 
@@ -1174,6 +1377,7 @@
         const isMine = state.user && msg.sender_id === state.user.id;
         const row = document.createElement("div");
         row.className = `msg-row ${isMine ? "mine" : "other"}`;
+        row.dataset.msgId = msg.id;
 
         const sender = document.createElement("div");
         sender.className = "msg-sender";
@@ -1205,7 +1409,17 @@
         if (msg.reply_to) {
           const rq = document.createElement("div");
           rq.className = "reply-quote";
+          rq.title = "点击查看原内容 · 右键定位到原文位置";
           rq.textContent = `回复 ${msg.reply_to.sender_name || "匿名"}：${msg.reply_to.preview || ""}`;
+          rq.onclick = (e) => {
+            e.stopPropagation();
+            handleClickReply(msg.reply_to, videoMsgs);
+          };
+          rq.oncontextmenu = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            showLocatePopover(e.clientX, e.clientY, msg.reply_to);
+          };
           row.appendChild(rq);
         }
 
@@ -1254,6 +1468,57 @@
       }
       if (scrollBottom) area.scrollTop = area.scrollHeight;
     }
+
+    function handleClickReply(reply, videoMsgs) {
+      const orig = state.messages.find(m => m.id === reply.id);
+      const t = orig?.msg_type || reply.msg_type || "text";
+      if (t === "douyin") {
+        if (orig && orig.douyin_meta) {
+          const idx = Math.max(0, videoMsgs.findIndex(v => v.id === orig.id));
+          openPlaylist(videoMsgs.map(v => v.douyin_meta), idx);
+        } else {
+          showToast("该引用视频较早，暂未在当前历史记录中");
+        }
+      } else if (t === "image") {
+        if (orig && orig.image_url) {
+          document.getElementById("imgPreviewEl").src = orig.image_url;
+          openModal("imgPreviewModal");
+        } else {
+          showToast("该引用图片较早，暂未在当前历史记录中");
+        }
+      } else {
+        document.getElementById("textPreviewBody").textContent = orig?.content || reply.preview || "";
+        document.getElementById("textPreviewMeta").textContent = `来自 ${orig?.sender_name || reply.sender_name || "匿名"}`;
+        openModal("textPreviewModal");
+      }
+    }
+
+    function showLocatePopover(x, y, reply) {
+      const pop = document.getElementById("locatePopover");
+      pop.style.left = `${x}px`;
+      pop.style.top = `${Math.max(48, y - 10)}px`;
+      pop.style.display = "block";
+      pop.onclick = () => {
+        pop.style.display = "none";
+        locateOriginalMessage(reply);
+      };
+    }
+
+    function locateOriginalMessage(reply) {
+      const target = document.querySelector(`.msg-row[data-msg-id="${CSS.escape(reply.id || "")}"]`);
+      if (!target) {
+        showToast("原文消息较早，不在当前历史记录中");
+        return;
+      }
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.classList.add("highlight");
+      setTimeout(() => target.classList.remove("highlight"), 1800);
+    }
+
+    document.addEventListener("click", () => {
+      const pop = document.getElementById("locatePopover");
+      if (pop) pop.style.display = "none";
+    });
 
     async function parseDouyin(url = "", awemeId = "") {
       const res = await fetch(`${state.supaUrl}/functions/v1/parse-douyin`, {
@@ -1430,19 +1695,11 @@
       const m = state.playerMeta;
       if (!m) return;
       const key = m.aweme_id || m.raw_url;
-      if (!force && state.commentsLoadedFor === key) return;
+      const storageKey = `shuyin_cache_comments_${key}`;
       const listEl = document.getElementById("commentsList");
       const titleEl = document.getElementById("commentsTitle");
-      listEl.innerHTML = `<div style="font-size:12px;color:rgba(255,255,255,0.6);text-align:center;padding:24px 0">正在加载热评...</div>`;
-      try {
-        const res = await fetch(`${state.supaUrl}/functions/v1/parse-douyin`, {
-          method: "POST",
-          headers: supaHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ action: "comments", aweme_id: m.aweme_id || "", url: m.raw_url || "" })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) throw new Error(data.error || "加载评论失败");
-        const comments = Array.isArray(data.comments) ? data.comments : [];
+
+      const renderComments = (comments) => {
         state.commentsLoadedFor = key;
         titleEl.textContent = `精选评论 (${comments.length})`;
         if (!comments.length) {
@@ -1465,6 +1722,31 @@
             </div>
           </div>
         `).join("");
+      };
+
+      if (!force) {
+        if (state.commentsLoadedFor === key) return;
+        try {
+          const cached = JSON.parse(localStorage.getItem(storageKey) || "null");
+          if (cached && Array.isArray(cached.comments) && (Date.now() - (cached.ts || 0)) < 24 * 3600 * 1000) {
+            renderComments(cached.comments);
+            return;
+          }
+        } catch {}
+      }
+
+      listEl.innerHTML = `<div style="font-size:12px;color:rgba(255,255,255,0.6);text-align:center;padding:24px 0">正在加载热评...</div>`;
+      try {
+        const res = await fetch(`${state.supaUrl}/functions/v1/parse-douyin`, {
+          method: "POST",
+          headers: supaHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ action: "comments", aweme_id: m.aweme_id || "", url: m.raw_url || "" })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || "加载评论失败");
+        const comments = Array.isArray(data.comments) ? data.comments : [];
+        try { localStorage.setItem(storageKey, JSON.stringify({ comments, ts: Date.now() })); } catch {}
+        renderComments(comments);
       } catch (e) {
         listEl.innerHTML = `<div style="font-size:12px;color:#f28b82;text-align:center;padding:24px 0">${escapeHtml(e.message)}</div>`;
       }
@@ -1589,12 +1871,93 @@
       }
     }
 
+    function computeLocalCacheBytes() {
+      let total = 0;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("shuyin_cache_")) {
+          total += (localStorage.getItem(k) || "").length * 2;
+        }
+      }
+      return total;
+    }
+
+    function formatBytes(b) {
+      if (b <= 0) return "0 B";
+      if (b < 1024) return `${b} B`;
+      if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+      return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
     function openSettings() {
+      document.getElementById("drawerAccountSub").textContent = state.user ? `@${state.user.username} ›` : "未登录 ›";
+      document.getElementById("drawerCacheSub").textContent = `${formatBytes(computeLocalCacheBytes())} ›`;
+      document.getElementById("settingsDrawer").classList.add("open");
+    }
+
+    function closeSettingsDrawer() {
+      document.getElementById("settingsDrawer").classList.remove("open");
+    }
+
+    function openAccountSettings() {
       document.getElementById("setAccount").value = state.user ? `@${state.user.username}` : "未登录";
       document.getElementById("setNick").value = state.user?.nickname || "";
       document.getElementById("setSupaUrl").value = state.supaUrl;
       document.getElementById("setSupaKey").value = state.supaKey;
       openModal("settingsModal");
+    }
+
+    function openChangelogModal() {
+      const box = document.getElementById("changelogList");
+      box.innerHTML = CHANGELOG_RELEASES.map((r, i) => `
+        <div style="background:var(--surface-alt);border-radius:12px;padding:12px 14px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong style="font-size:15px">v${r.version} ${i === 0 ? '<span style="background:var(--primary);color:#fff;font-size:10px;padding:2px 6px;border-radius:6px;margin-left:6px">最新</span>' : ''}</strong>
+            <span style="font-size:11px;color:var(--text-muted)">${r.date}</span>
+          </div>
+          <div style="font-size:12px;color:var(--primary);font-weight:600;margin:4px 0 6px">${escapeHtml(r.title)}</div>
+          <ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.65;color:var(--text)">
+            ${r.highlights.map(h => `<li>${escapeHtml(h)}</li>`).join("")}
+          </ul>
+        </div>
+      `).join("");
+      openModal("changelogModal");
+    }
+
+    function openCacheModal() {
+      document.getElementById("cacheSizeDisplay").textContent = formatBytes(computeLocalCacheBytes());
+      openModal("cacheModal");
+    }
+
+    function clearLocalCache() {
+      const toDel = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("shuyin_cache_")) toDel.push(k);
+      }
+      toDel.forEach(k => localStorage.removeItem(k));
+      state.roomCache = {};
+      state.commentsLoadedFor = null;
+      document.getElementById("cacheSizeDisplay").textContent = "0 B";
+      showToast("本地缓存已清空");
+    }
+
+    function checkVersionUpdateNotice() {
+      const last = localStorage.getItem("shuyin_last_seen_version");
+      if (last !== APP_VERSION) {
+        const latest = CHANGELOG_RELEASES[0];
+        document.getElementById("updateNoticeTitle").textContent = `鼠音 v${latest.version} 更新公告`;
+        document.getElementById("updateNoticeSubtitle").textContent = latest.title;
+        document.getElementById("updateNoticeBody").innerHTML = latest.highlights
+          .map((h, i) => `<div><strong>${i + 1}.</strong> ${escapeHtml(h)}</div>`)
+          .join("");
+        openModal("updateNoticeModal");
+      }
+    }
+
+    function confirmUpdateNotice() {
+      localStorage.setItem("shuyin_last_seen_version", APP_VERSION);
+      closeModal("updateNoticeModal");
     }
 
     async function saveSettings() {
@@ -1674,6 +2037,7 @@
 
     // 启动初始化
     updateUserUI();
+    checkVersionUpdateNotice();
     if (!state.user) {
       openModal("authModal");
     } else {

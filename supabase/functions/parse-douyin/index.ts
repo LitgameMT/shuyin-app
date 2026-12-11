@@ -1023,23 +1023,45 @@ async function resolveBvid(urlOrId) {
   return "";
 }
 
+async function getBiliCookie() {
+  try {
+    const r = await fetch("https://api.bilibili.com/x/frontend/finger/spi", {
+      headers: { "User-Agent": SHUYIN_BILI_UA, "Referer": "https://www.bilibili.com/" },
+    });
+    const j = await r.json().catch(() => null);
+    if (j?.data?.b_3) {
+      return `buvid3=${j.data.b_3}; buvid4=${j.data.b_4 || ""}`;
+    }
+  } catch {}
+  return `buvid3=${crypto.randomUUID().toUpperCase()}infoc`;
+}
+
 async function parseBilibiliVideo(urlOrId) {
   const bvid = await resolveBvid(urlOrId);
   if (!bvid) throw new Error("未能从链接中识别到 B 站 BV 号");
+  const cookie = await getBiliCookie();
+  const biliHeaders = {
+    "User-Agent": SHUYIN_BILI_UA,
+    "Referer": `https://www.bilibili.com/video/${bvid}`,
+    "Origin": "https://www.bilibili.com",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "zh-CN,zh;q=0.9",
+    "Cookie": cookie,
+  };
 
   const viewResp = await fetch(`https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`, {
-    headers: { "User-Agent": SHUYIN_BILI_UA, "Referer": "https://www.bilibili.com/" },
+    headers: biliHeaders,
   });
   const viewJson = await viewResp.json().catch(() => null);
   if (!viewJson || viewJson.code !== 0 || !viewJson.data) {
-    throw new Error((viewJson && viewJson.message) || "获取 B 站视频信息失败");
+    throw new Error(`获取 B 站视频信息失败(HTTP ${viewResp.status}, code=${viewJson?.code ?? "null"})`);
   }
   const d = viewJson.data;
   const cid = d.cid;
 
   const playResp = await fetch(
     `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(bvid)}&cid=${cid}&qn=64&fnval=1&platform=html5&high_quality=1`,
-    { headers: { "User-Agent": SHUYIN_BILI_UA, "Referer": "https://www.bilibili.com/" } }
+    { headers: biliHeaders }
   );
   const playJson = await playResp.json().catch(() => null);
   const durl = playJson?.data?.durl?.[0];
@@ -1081,15 +1103,21 @@ async function parseBilibiliVideo(urlOrId) {
 async function fetchBilibiliComments(urlOrId) {
   const bvid = await resolveBvid(urlOrId);
   if (!bvid) throw new Error("无法识别 B 站视频 BV 号");
+  const cookie = await getBiliCookie();
+  const biliHeaders = {
+    "User-Agent": SHUYIN_BILI_UA,
+    "Referer": `https://www.bilibili.com/video/${bvid}`,
+    "Cookie": cookie,
+  };
   const viewResp = await fetch(`https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`, {
-    headers: { "User-Agent": SHUYIN_BILI_UA, "Referer": "https://www.bilibili.com/" },
+    headers: biliHeaders,
   });
   const viewJson = await viewResp.json().catch(() => null);
   const aid = viewJson?.data?.aid;
   if (!aid) throw new Error("获取 B 站稿件 ID 失败");
 
   const cResp = await fetch(`https://api.bilibili.com/x/v2/reply?type=1&oid=${aid}&sort=2&ps=20`, {
-    headers: { "User-Agent": SHUYIN_BILI_UA, "Referer": "https://www.bilibili.com/" },
+    headers: biliHeaders,
   });
   const cJson = await cResp.json().catch(() => ({}));
   const replies = Array.isArray(cJson?.data?.replies) ? cJson.data.replies : [];

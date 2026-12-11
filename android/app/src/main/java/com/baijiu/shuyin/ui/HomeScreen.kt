@@ -75,10 +75,14 @@ fun HomeScreen(
     prefs: LocalPrefs,
     repo: SupabaseRepository,
     rooms: List<Room>,
+    userRefreshKey: Int,
+    forceAuthDialogKey: Int,
     clipboardDouyinUrl: String?,
     onRoomsChanged: () -> Unit,
+    onUserChanged: () -> Unit,
     onOpenRoom: (Room) -> Unit,
     onOpenPlayer: (DouyinMeta) -> Unit,
+    onOpenSettingsDrawer: () -> Unit,
     onShareClipboardUrl: (String) -> Unit,
     onDismissClipboard: (String) -> Unit
 ) {
@@ -89,10 +93,19 @@ fun HomeScreen(
     var showAuthDialog by remember { mutableStateOf(prefs.getCurrentUser() == null) }
     var showRoomDialog by remember { mutableStateOf(false) }
     var showQuickPlayDialog by remember { mutableStateOf(false) }
-    var showSettingsDialog by remember { mutableStateOf(false) }
     var roomToRemove by remember { mutableStateOf<Room?>(null) }
     var isQuickParsing by remember { mutableStateOf(false) }
     var isSyncingRooms by remember { mutableStateOf(false) }
+
+    LaunchedEffect(userRefreshKey) {
+        currentUser = prefs.getCurrentUser()
+    }
+
+    LaunchedEffect(forceAuthDialogKey) {
+        if (forceAuthDialogKey > 0) {
+            showAuthDialog = true
+        }
+    }
 
     fun syncRoomsFromCloud() {
         if (prefs.getCurrentUser() == null || !prefs.isConfigured()) return
@@ -154,7 +167,7 @@ fun HomeScreen(
                         Spacer(Modifier.width(4.dp))
                         Text("快播")
                     }
-                    IconButton(onClick = { showSettingsDialog = true }) {
+                    IconButton(onClick = onOpenSettingsDrawer) {
                         Icon(Icons.Default.Settings, contentDescription = "设置")
                     }
                 },
@@ -200,7 +213,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = { showSettingsDialog = true }) {
+                        TextButton(onClick = onOpenSettingsDrawer) {
                             Text("去设置")
                         }
                     }
@@ -443,6 +456,7 @@ fun HomeScreen(
                             }
                             res.onSuccess { user ->
                                 currentUser = user
+                                onUserChanged()
                                 showAuthDialog = false
                                 syncRoomsFromCloud()
                             }.onFailure {
@@ -590,80 +604,6 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(enabled = !busy, onClick = { showQuickPlayDialog = false }) {
-                    Text("取消")
-                }
-            }
-        )
-    }
-
-    // 设置弹窗（账号切换、改昵称、Supabase 配置）
-    if (showSettingsDialog) {
-        var nick by remember { mutableStateOf(prefs.getNickname()) }
-        var url by remember { mutableStateOf(prefs.getSupabaseUrl()) }
-        var anonKey by remember { mutableStateOf(prefs.getSupabaseAnonKey()) }
-
-        AlertDialog(
-            onDismissRequest = { showSettingsDialog = false },
-            title = { Text("鼠音设置") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val user = currentUser
-                    if (user != null) {
-                        Text("当前账号：@${user.username}", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                    OutlinedTextField(
-                        value = nick,
-                        onValueChange = { nick = it },
-                        label = { Text("显示昵称") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        label = { Text("Supabase URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = anonKey,
-                        onValueChange = { anonKey = it },
-                        label = { Text("Supabase Key") },
-                        maxLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            prefs.logout()
-                            currentUser = null
-                            onRoomsChanged()
-                            showSettingsDialog = false
-                            showAuthDialog = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (user != null) "退出登录 / 切换账号" else "去登录 / 注册")
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        prefs.setSupabaseConfig(url, anonKey)
-                        if (nick.isNotBlank()) {
-                            scope.launch {
-                                repo.updateNickname(nick)
-                                currentUser = prefs.getCurrentUser()
-                            }
-                        }
-                        showSettingsDialog = false
-                    }
-                ) {
-                    Text("保存")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSettingsDialog = false }) {
                     Text("取消")
                 }
             }

@@ -39,21 +39,34 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
         encodeDefaults = false
     }
 
-    // 频道会话内存缓存：避免返回频道或切回频道时白屏转圈
+    // 频道会话内存 + 磁盘双层缓存：重启 App 或切回频道均秒开不白屏
     private val roomMessagesCache = ConcurrentHashMap<String, List<ChatMessage>>()
 
-    fun getCachedMessages(roomId: String): List<ChatMessage> = roomMessagesCache[roomId].orEmpty()
+    fun getCachedMessages(roomId: String): List<ChatMessage> {
+        roomMessagesCache[roomId]?.let { return it }
+        val fromDisk = ShuyinCacheManager.loadRoomMessagesDisk(roomId)
+        if (fromDisk.isNotEmpty()) {
+            roomMessagesCache[roomId] = fromDisk
+        }
+        return fromDisk
+    }
 
     fun updateCachedMessages(roomId: String, list: List<ChatMessage>) {
         roomMessagesCache[roomId] = list
+        ShuyinCacheManager.saveRoomMessagesDisk(roomId, list)
     }
 
     fun appendCachedMessage(roomId: String, msg: ChatMessage): List<ChatMessage> {
-        val current = roomMessagesCache[roomId].orEmpty()
+        val current = getCachedMessages(roomId)
         if (current.any { it.id == msg.id }) return current
         val next = current + msg
         roomMessagesCache[roomId] = next
+        ShuyinCacheManager.saveRoomMessagesDisk(roomId, next)
         return next
+    }
+
+    fun clearMemoryCaches() {
+        roomMessagesCache.clear()
     }
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -323,7 +336,7 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) throw IllegalStateException("拉取消息失败(${resp.code}): $body")
                     val list = json.decodeFromString<List<ChatMessage>>(body)
-                    roomMessagesCache[roomId] = list
+                    updateCachedMessages(roomId, list)
                     list
                 }
             }
@@ -402,11 +415,28 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
         val aweme_id: String = ""
     )
 
+    fun getCachedDouyinComments(urlOrText: String = "", awemeId: String = ""): CachedCommentsEntry? {
+        return ShuyinCacheManager.getCachedComments(awemeId, urlOrText)
+    }
+
+    fun getCachedVideoMeta(urlOrText: String = "", awemeId: String = ""): DouyinMeta? {
+        return ShuyinCacheManager.getCachedMeta(awemeId, urlOrText)?.meta
+    }
+
     suspend fun fetchDouyinComments(
         urlOrText: String = "",
-        awemeId: String = ""
+        awemeId: String = "",
+        forceRefresh: Boolean = false
     ): Result<List<DouyinComment>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (!forceRefresh) {
+                val cached = ShuyinCacheManager.getCachedComments(awemeId, urlOrText)
+                val ageMs = if (cached != null) System.currentTimeMillis() - cached.updatedAt else Long.MAX_VALUE
+                // 24 小时内直接命中本地缓存，流畅优先不重复请求
+                if (cached != null && ageMs < 24L * 60 * 60 * 1000) {
+                    return@runCatching cached.comments
+                }
+            }
             val (baseUrl, key) = requireConfig()
             val payload = ParseDouyinRequest(
                 action = "comments",
@@ -425,6 +455,7 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 if (!resp.isSuccessful || parsed == null || !parsed.ok) {
                     throw IllegalStateException(parsed?.error ?: "加载评论失败(${resp.code})")
                 }
+                ShuyinCacheManager.saveCachedComments(awemeId, urlOrText, parsed.comments)
                 parsed.comments
             }
         }
@@ -449,6 +480,7 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                         val errMsg = parsed?.error ?: "抖音解析服务异常(${resp.code})"
                         throw IllegalStateException(errMsg)
                     }
+                    ShuyinCacheManager.saveCachedMeta(parsed.data)
                     parsed.data
                 }
             }
