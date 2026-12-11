@@ -29,6 +29,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -505,6 +506,64 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 reply_to = replyTo
             )
             postMessage(baseUrl, key, payload)
+        }
+    }
+
+    suspend fun fetchLatestRelease(platform: String = "android"): Result<AppRelease?> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (baseUrl, key) = requireConfig()
+                val req = baseRequest(
+                    "$baseUrl/rest/v1/app_releases?platform=eq.$platform&order=version_code.desc&limit=1",
+                    key
+                ).get().build()
+
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IllegalStateException("检查更新失败(${resp.code})")
+                    val list = json.decodeFromString<List<AppRelease>>(body)
+                    list.firstOrNull()
+                }
+            }
+        }
+
+    suspend fun downloadApkToCache(
+        context: Context,
+        apkUrl: String,
+        versionName: String,
+        onProgress: (Float) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.cacheDir, "apk_updates").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val outFile = File(dir, "shuyin-v$versionName.apk")
+
+            val dlClient = httpClient.newBuilder()
+                .readTimeout(120, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder().url(apkUrl).get().build()
+            dlClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("下载安装包失败(${resp.code})")
+                val body = resp.body ?: throw IllegalStateException("安装包响应为空")
+                val total = body.contentLength()
+                var downloaded = 0L
+                body.byteStream().use { input ->
+                    outFile.outputStream().use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            if (total > 0) {
+                                onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                            }
+                        }
+                    }
+                }
+            }
+            onProgress(1f)
+            outFile
         }
     }
 

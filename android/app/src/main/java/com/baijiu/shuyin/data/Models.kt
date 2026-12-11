@@ -123,6 +123,20 @@ data class DouyinCommentsResponse(
     val error: String? = null
 )
 
+@Serializable
+data class AppRelease(
+    val id: String = "",
+    val platform: String = "android",
+    @SerialName("version_code") val versionCode: Int = 0,
+    @SerialName("version_name") val versionName: String = "",
+    val title: String = "",
+    @SerialName("release_notes") val releaseNotes: List<String> = emptyList(),
+    @SerialName("apk_url") val apkUrl: String = "",
+    @SerialName("github_url") val githubUrl: String = "",
+    @SerialName("file_size_bytes") val fileSizeBytes: Long = 0L,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
 object DouyinLinkDetector {
     private val regex = Regex(
         """https?://[^\s"'<>]+(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*""",

@@ -105,4 +105,10 @@ class LocalPrefs(context: Context) {
     fun setLastSeenVersionCode(versionCode: Int) {
         prefs.edit().putInt("last_seen_version_code", versionCode).apply()
     }
+
+    fun getSkippedUpdateVersionCode(): Int = prefs.getInt("skipped_update_version_code", 0)
+
+    fun setSkippedUpdateVersionCode(versionCode: Int) {
+        prefs.edit().putInt("skipped_update_version_code", versionCode).apply()
+    }
 }

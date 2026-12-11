@@ -5,8 +5,12 @@ on:
     branches: [ main, master ]
     paths:
       - "android/**"
+      - "web/**"
       - ".github/workflows/build-android-apk.yml"
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -45,9 +49,32 @@ jobs:
           SHUYIN_KEYSTORE_PASSWORD: ${{ secrets.SHUYIN_KEYSTORE_PASSWORD }}
         run: gradle assembleRelease --no-daemon
 
+      - name: Prepare Release Packages
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts)
+          echo "APP_VERSION=$VER" >> $GITHUB_ENV
+          mkdir -p dist/shuyin-desktop
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/shuyin-v${VER}.apk"
+          cp web/index.html web/icon.png web/shuyin.ico web/start-shuyin-desktop.cmd dist/shuyin-desktop/
+          (cd dist && zip -r "shuyin-desktop-v${VER}.zip" shuyin-desktop)
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: shuyin-android-apk
-          path: android/app/build/outputs/apk/release/*.apk
+          path: dist/shuyin-v*.apk
           retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${APP_VERSION}"
+          APK="dist/shuyin-v${APP_VERSION}.apk"
+          ZIP="dist/shuyin-desktop-v${APP_VERSION}.zip"
+          NOTES="鼠音 ${TAG} 正式版发布。\n\n- 安卓端：下载 \`shuyin-${TAG}.apk\` 直接覆盖安装（永久正式签名）。\n- 电脑端（Windows / 鸿蒙电脑 / Mac）：下载 \`shuyin-desktop-${TAG}.zip\` 解压后打开 \`index.html\` 或双击 \`start-shuyin-desktop.cmd\`。\n\n温馨提示：由于应用内直连服务器为免费额度、流量有限，推荐优先在 GitHub Releases 下载最新版。"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$ZIP" --clobber
+          else
+            gh release create "$TAG" "$APK" "$ZIP" --title "鼠音 ${TAG}" --notes "$(printf "$NOTES")"
+          fi

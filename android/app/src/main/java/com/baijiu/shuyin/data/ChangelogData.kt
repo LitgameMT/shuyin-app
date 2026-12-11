@@ -11,6 +11,17 @@ data class ChangelogRelease(
 object ChangelogData {
     val releases: List<ChangelogRelease> = listOf(
         ChangelogRelease(
+            versionName = "1.7.0",
+            versionCode = 9,
+            date = "2026-12-11",
+            title = "自动/手动检查更新与双通道下载",
+            highlights = listOf(
+                "新增版本更新检测：打开软件自动静默检查新版本，设置抽屉内新增「检查更新」随时手动检测",
+                "支持双下载通道：既可一键跳转 GitHub Releases 下载最新版（推荐，节省免费服务器流量），也支持应用内带进度条一键下载并调起安装器无缝覆盖更新",
+                "鼠音项目仓库已公开并接入自动发布流水线，每次更新自动同步安卓与电脑绿色版安装包"
+            )
+        ),
+        ChangelogRelease(
             versionName = "1.6.0",
             versionCode = 8,
             date = "2026-12-11",

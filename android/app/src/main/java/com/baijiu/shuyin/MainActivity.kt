@@ -27,6 +27,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.baijiu.shuyin.data.AppRelease
 import com.baijiu.shuyin.data.ChangelogData
 import com.baijiu.shuyin.data.DouyinLinkDetector
 import com.baijiu.shuyin.data.DouyinMeta
@@ -55,6 +57,7 @@ import com.baijiu.shuyin.ui.PlayerScreen
 import com.baijiu.shuyin.ui.SettingsDrawerOverlay
 import com.baijiu.shuyin.ui.SettingsPage
 import com.baijiu.shuyin.ui.UpdateAnnouncementModal
+import com.baijiu.shuyin.ui.UpdateAvailableDialog
 import com.baijiu.shuyin.ui.theme.ShuyinTheme
 import kotlinx.coroutines.launch
 
@@ -153,6 +156,41 @@ private fun ShuyinRoot(
     var showUpdateModal by remember {
         mutableStateOf(BuildConfig.VERSION_CODE > prefs.getLastSeenVersionCode())
     }
+    var availableUpdate by remember { mutableStateOf<AppRelease?>(null) }
+    var updateDialogRelease by remember { mutableStateOf<AppRelease?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+
+    fun checkForUpdates(manual: Boolean) {
+        if (!prefs.isConfigured() || isCheckingUpdate) return
+        scope.launch {
+            isCheckingUpdate = true
+            repo.fetchLatestRelease("android")
+                .onSuccess { remote ->
+                    if (remote != null && remote.versionCode > BuildConfig.VERSION_CODE) {
+                        availableUpdate = remote
+                        if (manual || remote.versionCode != prefs.getSkippedUpdateVersionCode()) {
+                            updateDialogRelease = remote
+                        }
+                    } else {
+                        availableUpdate = null
+                        if (manual) {
+                            onToast("当前已是最新版本 v${BuildConfig.VERSION_NAME}")
+                        }
+                    }
+                }
+                .onFailure {
+                    if (manual) {
+                        onToast(it.message ?: "检查更新失败")
+                    }
+                }
+            isCheckingUpdate = false
+        }
+    }
+
+    // 启动时自动静默检查更新
+    LaunchedEffect(Unit) {
+        checkForUpdates(manual = false)
+    }
 
     BackHandler(
         enabled = activePlaylist != null || activeSettingsPage != null || showSettingsDrawer || activeRoom != null
@@ -202,8 +240,14 @@ private fun ShuyinRoot(
         SettingsDrawerOverlay(
             visible = showSettingsDrawer,
             currentUser = remember(userRefreshKey) { prefs.getCurrentUser() },
+            availableUpdate = availableUpdate,
+            isCheckingUpdate = isCheckingUpdate,
             onDismiss = { showSettingsDrawer = false },
-            onSelectPage = { page -> activeSettingsPage = page }
+            onSelectPage = { page -> activeSettingsPage = page },
+            onCheckUpdate = {
+                showSettingsDrawer = false
+                checkForUpdates(manual = true)
+            }
         )
 
         // 设置子页面（独立页面覆盖）
@@ -249,6 +293,20 @@ private fun ShuyinRoot(
                 prefs.setLastSeenVersionCode(BuildConfig.VERSION_CODE)
                 showUpdateModal = false
             }
+        )
+    }
+
+    // 发现新版本更新弹窗（自动检测或手动点击「检查更新」触发）
+    if (!showUpdateModal && updateDialogRelease != null) {
+        val targetRelease = updateDialogRelease!!
+        UpdateAvailableDialog(
+            release = targetRelease,
+            repo = repo,
+            onSkip = {
+                prefs.setSkippedUpdateVersionCode(targetRelease.versionCode)
+                updateDialogRelease = null
+            },
+            onDismiss = { updateDialogRelease = null }
         )
     }
 

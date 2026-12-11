@@ -1,6 +1,12 @@
 package com.baijiu.shuyin.ui
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,9 +45,11 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +60,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -81,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.baijiu.shuyin.BuildConfig
+import com.baijiu.shuyin.data.AppRelease
 import com.baijiu.shuyin.data.AppUser
 import com.baijiu.shuyin.data.CacheStats
 import com.baijiu.shuyin.data.ChangelogData
@@ -89,6 +99,7 @@ import com.baijiu.shuyin.data.LocalPrefs
 import com.baijiu.shuyin.data.ShuyinCacheManager
 import com.baijiu.shuyin.data.SupabaseRepository
 import kotlinx.coroutines.launch
+import java.io.File
 
 enum class SettingsPage {
     ACCOUNT,
@@ -103,8 +114,11 @@ enum class SettingsPage {
 fun SettingsDrawerOverlay(
     visible: Boolean,
     currentUser: AppUser?,
+    availableUpdate: AppRelease?,
+    isCheckingUpdate: Boolean,
     onDismiss: () -> Unit,
-    onSelectPage: (SettingsPage) -> Unit
+    onSelectPage: (SettingsPage) -> Unit,
+    onCheckUpdate: () -> Unit
 ) {
     val context = LocalContext.current
     var cacheTotalText by remember { mutableStateOf("计算中...") }
@@ -255,6 +269,25 @@ fun SettingsDrawerOverlay(
                                     onSelectPage(SettingsPage.CACHE)
                                 }
                             )
+                            HorizontalDivider(
+                                color = Color(0xFFF0F2F0),
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            DrawerMenuItem(
+                                icon = Icons.Default.SystemUpdate,
+                                title = "检查更新",
+                                trailingText = when {
+                                    isCheckingUpdate -> "检测中..."
+                                    availableUpdate != null -> "发现 v${availableUpdate.versionName}"
+                                    else -> "v${BuildConfig.VERSION_NAME}"
+                                },
+                                highlightTrailing = availableUpdate != null && !isCheckingUpdate,
+                                onClick = {
+                                    if (!isCheckingUpdate) {
+                                        onCheckUpdate()
+                                    }
+                                }
+                            )
                         }
                     }
 
@@ -280,6 +313,7 @@ private fun DrawerMenuItem(
     icon: ImageVector,
     title: String,
     trailingText: String = "",
+    highlightTrailing: Boolean = false,
     onClick: () -> Unit
 ) {
     Row(
@@ -307,7 +341,8 @@ private fun DrawerMenuItem(
             Text(
                 text = trailingText,
                 fontSize = 12.sp,
-                color = Color(0xFF7B8781),
+                fontWeight = if (highlightTrailing) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (highlightTrailing) Color(0xFF2D5A4C) else Color(0xFF7B8781),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -965,5 +1000,259 @@ fun UpdateAnnouncementModal(
                 }
             }
         }
+    }
+}
+
+/**
+ * 发现新版本更新弹窗：提供 GitHub 下载（推荐）与应用内一键安装双通道
+ */
+@Composable
+fun UpdateAvailableDialog(
+    release: AppRelease,
+    repo: SupabaseRepository,
+    onSkip: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0f) }
+    var errMsg by remember { mutableStateOf<String?>(null) }
+
+    val githubUrl = release.githubUrl.ifBlank {
+        "https://github.com/LitgameMT/shuyin-app/releases/latest"
+    }
+
+    Dialog(
+        onDismissRequest = { if (!isDownloading) onDismiss() },
+        properties = DialogProperties(
+            dismissOnBackPress = !isDownloading,
+            dismissOnClickOutside = !isDownloading,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color.White,
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.88f)
+                .padding(vertical = 24.dp)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFFE7F3EE),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.SystemUpdate,
+                                contentDescription = null,
+                                tint = Color(0xFF2D5A4C),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "发现新版本 v${release.versionName}",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1B1F1D)
+                        )
+                        val metaSub = buildString {
+                            if (release.title.isNotBlank()) append(release.title)
+                            if (release.fileSizeBytes > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append(ShuyinCacheManager.formatBytes(release.fileSizeBytes))
+                            }
+                        }
+                        if (metaSub.isNotBlank()) {
+                            Text(
+                                text = metaSub,
+                                fontSize = 12.sp,
+                                color = Color(0xFF2D5A4C),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                // 免费服务器流量提示
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFFFF7E6),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "温馨提示：由于服务器是免费的、流量有限，方便的话建议优先在 GitHub 下载最新版安装包。",
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = Color(0xFF7A5200),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
+                }
+
+                if (release.releaseNotes.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        release.releaseNotes.forEachIndexed { idx, note ->
+                            Row(verticalAlignment = Alignment.Top) {
+                                Text(
+                                    text = "${idx + 1}.",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF2D5A4C),
+                                    modifier = Modifier.padding(end = 6.dp)
+                                )
+                                Text(
+                                    text = note,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = Color(0xFF2A332E)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isDownloading) {
+                    Spacer(Modifier.height(14.dp))
+                    LinearProgressIndicator(
+                        progress = { downloadProgress },
+                        color = Color(0xFF2D5A4C),
+                        trackColor = Color(0xFFE3EAE6),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "正在下载安装包... ${(downloadProgress * 100).toInt()}%",
+                        fontSize = 12.sp,
+                        color = Color(0xFF5A6660)
+                    )
+                }
+
+                if (errMsg != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(errMsg ?: "", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                // 推荐：前往 GitHub 下载最新版
+                Button(
+                    enabled = !isDownloading,
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(githubUrl))
+                            context.startActivity(intent)
+                        }.onFailure {
+                            Toast.makeText(context, "无法打开浏览器", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF2D5A4C),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("前往 GitHub 下载最新版（推荐）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                if (release.apkUrl.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        enabled = !isDownloading,
+                        onClick = {
+                            scope.launch {
+                                isDownloading = true
+                                downloadProgress = 0f
+                                errMsg = null
+                                repo.downloadApkToCache(
+                                    context = context,
+                                    apkUrl = release.apkUrl,
+                                    versionName = release.versionName,
+                                    onProgress = { p -> downloadProgress = p }
+                                ).onSuccess { apkFile ->
+                                    isDownloading = false
+                                    installApkFile(context, apkFile)
+                                }.onFailure {
+                                    isDownloading = false
+                                    errMsg = it.message ?: "下载失败，请尝试 GitHub 下载"
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text(
+                            text = if (isDownloading) "正在下载..." else "应用内一键下载并安装",
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    enabled = !isDownloading,
+                    onClick = onSkip,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("暂不更新", fontSize = 13.sp, color = Color(0xFF7B8781))
+                }
+            }
+        }
+    }
+}
+
+fun installApkFile(context: Context, apkFile: File) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        !context.packageManager.canRequestPackageInstalls()
+    ) {
+        Toast.makeText(context, "请先开启「允许鼠音安装应用」，开启后重新点击安装", Toast.LENGTH_LONG).show()
+        runCatching {
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(permIntent)
+        }
+        return
+    }
+    runCatching {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(intent)
+    }.onFailure {
+        Toast.makeText(context, "拉起安装器失败：${it.message}", Toast.LENGTH_LONG).show()
     }
 }
