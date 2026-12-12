@@ -231,10 +231,10 @@ fun ChatScreen(
         locateMessageById(reply.id)
     }
 
-    fun copyToClipboard(label: String, text: String) {
+    fun copyToClipboard(label: String, text: String, toastMsg: String = "已复制") {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
     }
 
     // 首次进入若无缓存显示加载，有缓存则静默后台更新
@@ -358,11 +358,18 @@ fun ChatScreen(
                                 onLocateReply = { locateOriginalMessage(it) },
                                 onReply = { replyingTo = msg.toReplyMeta() },
                                 onCopy = {
-                                    val txt = when (msg.msgType) {
-                                        "douyin" -> msg.douyinMeta?.rawUrl.orEmpty()
-                                        else -> msg.content.orEmpty()
+                                    if (msg.msgType == "douyin") {
+                                        val m = msg.douyinMeta?.let { repo.getCachedVideoMeta(it.rawUrl, it.awemeId) ?: it }
+                                        val direct = m?.directMediaUrl().orEmpty()
+                                        if (direct.isNotBlank()) {
+                                            copyToClipboard("shuyin_direct_url", direct, "已复制视频直链")
+                                        } else {
+                                            Toast.makeText(context, "暂无可用直链，请点进播放后刷新直链", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        val txt = msg.content.orEmpty()
+                                        if (txt.isNotBlank()) copyToClipboard("shuyin_msg", txt)
                                     }
-                                    if (txt.isNotBlank()) copyToClipboard("shuyin_msg", txt)
                                 },
                                 onSaveImage = {
                                     val url = msg.imageUrl
@@ -952,7 +959,7 @@ private fun MessageItemRow(
                                 if (message.msgType == "text" || message.msgType == "douyin") {
                                     PopActionItem(
                                         icon = Icons.Default.ContentCopy,
-                                        label = "复制",
+                                        label = if (message.msgType == "douyin") "复制直链" else "复制",
                                         onClick = {
                                             showActionPopup = false
                                             onCopy()

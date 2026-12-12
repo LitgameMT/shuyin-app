@@ -56,6 +56,11 @@ data class DouyinMeta(
     @SerialName("parsed_at") val parsedAt: String = ""
 ) {
     val isGallery: Boolean get() = mediaType == "gallery" && images.isNotEmpty()
+
+    fun directMediaUrl(): String {
+        if (isGallery) return images.joinToString("\n")
+        return playUrl.ifBlank { backupPlayUrls.firstOrNull().orEmpty() }
+    }
 }
 
 @Serializable

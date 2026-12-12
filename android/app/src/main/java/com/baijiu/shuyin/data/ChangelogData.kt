@@ -11,6 +11,16 @@ data class ChangelogRelease(
 object ChangelogData {
     val releases: List<ChangelogRelease> = listOf(
         ChangelogRelease(
+            versionName = "1.9.3",
+            versionCode = 14,
+            date = "2026-12-13",
+            title = "直链复制升级（替代原平台链接）",
+            highlights = listOf(
+                "聊天消息气泡与播放器内的链接复制全面升级为「复制直链」（直接复制无水印视频/图集直链地址，替代原抖音/B站分享页链接）",
+                "优先读取本地已刷新的最新直链缓存，过期后可在播放菜单点击「刷新直链」再复制"
+            )
+        ),
+        ChangelogRelease(
             versionName = "1.9.0",
             versionCode = 11,
             date = "2026-12-11",

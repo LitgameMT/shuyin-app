@@ -1152,7 +1152,7 @@
     <div class="drawer-panel">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px">
         <span style="background:#fff;padding:7px 14px;border-radius:20px;font-weight:600;font-size:14px">⚙ 设置</span>
-        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v1.9.2</span>
+        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v1.9.3</span>
       </div>
       <div class="drawer-card">
         <button class="drawer-item" onclick="closeSettingsDrawer(); openAccountSettings()">
@@ -1175,7 +1175,7 @@
       <div class="drawer-card">
         <button class="drawer-item" onclick="closeSettingsDrawer(); openChangelogModal()">
           <span>📜 更新日志</span>
-          <span class="drawer-item-sub">v1.9.2 ›</span>
+          <span class="drawer-item-sub">v1.9.3 ›</span>
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); openCacheModal()">
           <span>🧹 缓存设置</span>
@@ -1183,7 +1183,7 @@
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); checkAppUpdate(true)">
           <span>🔄 检查更新</span>
-          <span class="drawer-item-sub" id="drawerUpdateSub">v1.9.2 ›</span>
+          <span class="drawer-item-sub" id="drawerUpdateSub">v1.9.3 ›</span>
         </button>
       </div>
       <div style="margin-top:auto;text-align:center;font-size:11px;color:var(--text-muted)">鼠音 · 轻量全平台聚合播放轻社交软件</div>
@@ -1393,9 +1393,16 @@
   <script>
     const DEFAULT_SUPABASE_URL = "https://hfolpjufjrbhscckbhsk.supabase.co";
     const DEFAULT_SUPABASE_KEY = "sb_publishable_VJkaQUOtlZ7zlOw7suvRgQ_lvc2RcUa";
-    const APP_VERSION = "1.9.2";
-    const APP_VERSION_CODE = 13;
+    const APP_VERSION = "1.9.3";
+    const APP_VERSION_CODE = 14;
     const CHANGELOG_RELEASES = [
+      {
+        version: "1.9.3", date: "2026-12-13", title: "直链复制升级（替代原平台链接）",
+        highlights: [
+          "右键消息操作气泡与播放器工具栏内的链接复制全面升级为「复制直链」（直接复制无水印视频/图集直链，不再复制原平台分享页链接）",
+          "播放器支持在刷新直链后同步更新当前条目缓存，随时复制最新有效直链"
+        ]
+      },
       {
         version: "1.9.2", date: "2026-12-11", title: "Windows 原生托盘桌面端与关闭驻留开关",
         highlights: [
@@ -1843,9 +1850,27 @@
       if (bar) bar.style.display = "none";
     }
 
-    function copyText(text) {
+    function copyText(text, successMsg = "已复制") {
       if (!text) return;
-      navigator.clipboard?.writeText(text).then(() => showToast("已复制")).catch(() => showToast("复制失败"));
+      navigator.clipboard?.writeText(text).then(() => showToast(successMsg)).catch(() => showToast("复制失败"));
+    }
+
+    function getDirectMediaUrl(m) {
+      if (!m) return "";
+      const isGallery = m.media_type === "gallery" && Array.isArray(m.images) && m.images.length > 0;
+      if (isGallery) return m.images.join("\n");
+      if (m.play_url) return m.play_url;
+      if (Array.isArray(m.backup_play_urls) && m.backup_play_urls.length) return m.backup_play_urls[0];
+      return "";
+    }
+
+    function copyDirectMediaLink(m) {
+      const url = getDirectMediaUrl(m);
+      if (!url) {
+        showToast("暂无可用直链，请先点击刷新直链");
+        return;
+      }
+      copyText(url, "已复制视频直链");
     }
 
     async function downloadPreviewImage() {
@@ -2037,10 +2062,10 @@
         pop.appendChild(btn);
       };
       addAction("↩", "回复", () => setReply(msg));
-      if (msg.msg_type === "text" || msg.msg_type === "douyin") {
-        addAction("📋", "复制", () =>
-          copyText(msg.msg_type === "douyin" ? (msg.douyin_meta?.raw_url || "") : (msg.content || ""))
-        );
+      if (msg.msg_type === "douyin" && msg.douyin_meta) {
+        addAction("📋", "复制直链", () => copyDirectMediaLink(msg.douyin_meta));
+      } else if (msg.msg_type === "text") {
+        addAction("📋", "复制", () => copyText(msg.content || ""));
       }
       if (msg.msg_type === "image" && msg.image_url) {
         addAction("⬇", "保存", () => {
@@ -2553,7 +2578,7 @@
                         <button class="bp-tool-btn" onclick="togglePiP()">画中画</button>
                         <button class="bp-tool-btn" onclick="downloadCurrentVideo()">下载视频</button>
                         <button class="bp-tool-btn" onclick="refreshCurrentPlayerUrl()">刷新直链</button>
-                        <button class="bp-tool-btn" onclick="copyText(state.playerMeta?.raw_url || '')">复制链接</button>
+                        <button class="bp-tool-btn" onclick="copyDirectMediaLink(state.playerMeta)">复制直链</button>
                       </div>
                     </div>
                   </div>
@@ -2796,6 +2821,9 @@
       try {
         const fresh = await parseDouyin(m.raw_url || "", m.aweme_id || "");
         state.playerMeta = fresh;
+        if (state.playlist && state.playlist[state.playlistIdx]) {
+          state.playlist[state.playlistIdx] = fresh;
+        }
         renderPlayer();
         showToast("已刷新最新播放直链");
       } catch (e) {

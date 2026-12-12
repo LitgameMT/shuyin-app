@@ -254,9 +254,14 @@ fun PlayerScreen(
                         }
                     },
                     onCopyLink = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("video_url", targetMeta.rawUrl))
-                        Toast.makeText(context, "已复制原视频链接", Toast.LENGTH_SHORT).show()
+                        val direct = targetMeta.directMediaUrl()
+                        if (direct.isNotBlank()) {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("video_direct_url", direct))
+                            Toast.makeText(context, "已复制视频直链", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "暂无可用直链，请先点击刷新直链", Toast.LENGTH_SHORT).show()
+                        }
                         menuTargetPage = null
                     },
                     onDismiss = { menuTargetPage = null }
@@ -992,11 +997,16 @@ private fun VideoPlayerPage(
                                 )
                                 BiliActionIcon(
                                     icon = Icons.Default.Share,
-                                    label = if (meta.shareCount > 0) formatCount(meta.shareCount) else "复制",
+                                    label = if (meta.shareCount > 0) formatCount(meta.shareCount) else "直链",
                                     onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("video_url", meta.rawUrl))
-                                        Toast.makeText(context, "已复制原视频链接", Toast.LENGTH_SHORT).show()
+                                        val direct = meta.directMediaUrl()
+                                        if (direct.isNotBlank()) {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(ClipData.newPlainText("video_direct_url", direct))
+                                            Toast.makeText(context, "已复制视频直链", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(context, "暂无可用直链，请先在菜单刷新直链", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 )
                             }
@@ -1236,7 +1246,7 @@ private fun PlayerMenuBottomSheet(
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("复制原链接", fontSize = 13.sp, color = Color.White)
+                        Text("复制直链", fontSize = 13.sp, color = Color.White)
                     }
                 }
             }
