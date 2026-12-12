@@ -381,6 +381,21 @@ fun ChatScreen(
                                         }
                                     }
                                 },
+                                onSaveMedia = {
+                                    val meta = msg.douyinMeta
+                                    if (meta != null) {
+                                        Toast.makeText(context, "开始下载保存到相册...", Toast.LENGTH_SHORT).show()
+                                        scope.launch {
+                                            repo.downloadDouyinMediaToGallery(context, meta)
+                                                .onSuccess { res ->
+                                                    Toast.makeText(context, res.summary, Toast.LENGTH_LONG).show()
+                                                }
+                                                .onFailure {
+                                                    Toast.makeText(context, it.message ?: "下载失败", Toast.LENGTH_LONG).show()
+                                                }
+                                        }
+                                    }
+                                },
                                 onToggleEssence = {
                                     val nextVal = !msg.isEssence
                                     scope.launch {
@@ -717,6 +732,7 @@ private fun MessageItemRow(
     onReply: () -> Unit,
     onCopy: () -> Unit,
     onSaveImage: () -> Unit,
+    onSaveMedia: () -> Unit,
     onToggleEssence: () -> Unit,
     onRecall: () -> Unit
 ) {
@@ -976,6 +992,16 @@ private fun MessageItemRow(
                                         }
                                     )
                                 }
+                                if (message.msgType == "douyin") {
+                                    PopActionItem(
+                                        icon = Icons.Default.Download,
+                                        label = "下载",
+                                        onClick = {
+                                            showActionPopup = false
+                                            onSaveMedia()
+                                        }
+                                    )
+                                }
                                 PopActionItem(
                                     icon = if (message.isEssence) Icons.Default.Star else Icons.Default.StarBorder,
                                     label = if (message.isEssence) "取消精华" else "精华",
@@ -1028,7 +1054,7 @@ private fun PopActionItem(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
     ) {
         Icon(
             imageVector = icon,

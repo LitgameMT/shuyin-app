@@ -1152,7 +1152,7 @@
     <div class="drawer-panel">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px">
         <span style="background:#fff;padding:7px 14px;border-radius:20px;font-weight:600;font-size:14px">⚙ 设置</span>
-        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v1.9.3</span>
+        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v2.0.0</span>
       </div>
       <div class="drawer-card">
         <button class="drawer-item" onclick="closeSettingsDrawer(); openAccountSettings()">
@@ -1175,7 +1175,7 @@
       <div class="drawer-card">
         <button class="drawer-item" onclick="closeSettingsDrawer(); openChangelogModal()">
           <span>📜 更新日志</span>
-          <span class="drawer-item-sub">v1.9.3 ›</span>
+          <span class="drawer-item-sub">v2.0.0 ›</span>
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); openCacheModal()">
           <span>🧹 缓存设置</span>
@@ -1183,7 +1183,7 @@
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); checkAppUpdate(true)">
           <span>🔄 检查更新</span>
-          <span class="drawer-item-sub" id="drawerUpdateSub">v1.9.3 ›</span>
+          <span class="drawer-item-sub" id="drawerUpdateSub">v2.0.0 ›</span>
         </button>
       </div>
       <div style="margin-top:auto;text-align:center;font-size:11px;color:var(--text-muted)">鼠音 · 轻量全平台聚合播放轻社交软件</div>
@@ -1393,9 +1393,17 @@
   <script>
     const DEFAULT_SUPABASE_URL = "https://hfolpjufjrbhscckbhsk.supabase.co";
     const DEFAULT_SUPABASE_KEY = "sb_publishable_VJkaQUOtlZ7zlOw7suvRgQ_lvc2RcUa";
-    const APP_VERSION = "1.9.3";
-    const APP_VERSION_CODE = 14;
+    const APP_VERSION = "2.0.0";
+    const APP_VERSION_CODE = 15;
     const CHANGELOG_RELEASES = [
+      {
+        version: "2.0.0", date: "2026-12-13", title: "全端直链下载保存到本地（零服务器流量负担）",
+        highlights: [
+          "Windows 桌面端「鼠音电脑版.exe」新增原生 CDN 直链下载：右键视频卡片或播放器内一键保存视频/图集到电脑「下载\\Shuyin」文件夹",
+          "支持过期直链自动刷新重试，历史消息也能一键下载",
+          "视频流由客户端直连原平台 CDN 拉取，完全不消耗免费服务器流量额度"
+        ]
+      },
       {
         version: "1.9.3", date: "2026-12-13", title: "直链复制升级（替代原平台链接）",
         highlights: [
@@ -2064,6 +2072,7 @@
       addAction("↩", "回复", () => setReply(msg));
       if (msg.msg_type === "douyin" && msg.douyin_meta) {
         addAction("📋", "复制直链", () => copyDirectMediaLink(msg.douyin_meta));
+        addAction("⬇", "下载", () => downloadMediaMeta(msg.douyin_meta));
       } else if (msg.msg_type === "text") {
         addAction("📋", "复制", () => copyText(msg.content || ""));
       }
@@ -2519,7 +2528,10 @@
         bottom.innerHTML = `
           <div>图集 ${state.galleryIndex + 1} / ${m.images.length}</div>
           ${statsHtml}
-          ${m.music_url ? `<audio src="${escapeHtml(m.music_url)}" controls autoplay loop style="height:30px"></audio>` : ""}
+          <div style="display:flex;align-items:center;gap:8px">
+            ${m.music_url ? `<audio src="${escapeHtml(m.music_url)}" controls autoplay loop style="height:30px"></audio>` : ""}
+            <button class="speed-btn" onclick="downloadMediaMeta(state.playerMeta)">保存图集</button>
+          </div>
         `;
       } else {
         const curSpd = state.speeds[state.speedIdx] || 1.0;
@@ -2685,11 +2697,76 @@
       } catch (e) { showToast("画中画启动失败"); }
     }
 
-    function downloadCurrentVideo() {
-      const url = state.playerMeta?.play_url;
-      if (!url) return;
+    const nativeDownloadTasks = {};
+
+    window.onNativeDownloadEvent = async function(ev) {
+      if (!ev || !ev.taskId) return;
+      const task = nativeDownloadTasks[ev.taskId];
+      if (!task) return;
+      if (ev.status === "expired" && !task.retried && (task.meta.raw_url || task.meta.aweme_id)) {
+        delete nativeDownloadTasks[ev.taskId];
+        showToast("直链已过期，正在自动刷新并重新下载...");
+        try {
+          const fresh = await parseDouyin(task.meta.raw_url || "", task.meta.aweme_id || "");
+          if (state.playerMeta && (state.playerMeta.aweme_id === fresh.aweme_id || state.playerMeta.raw_url === fresh.raw_url)) {
+            state.playerMeta = fresh;
+          }
+          startNativeDownload(fresh, true);
+        } catch (e) {
+          showToast(e.message || "刷新直链失败");
+        }
+        return;
+      }
+      delete nativeDownloadTasks[ev.taskId];
+      showToast(ev.message || (ev.status === "success" ? "已保存到 下载\\Shuyin" : "下载失败"));
+    };
+
+    function startNativeDownload(m, retried = false) {
+      const taskId = "dl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+      const isGallery = m.media_type === "gallery" && Array.isArray(m.images) && m.images.length > 0;
+      const headers = m.play_headers || {};
+      const rawUrl = String(m.raw_url || "");
+      const directUrl = getDirectMediaUrl(m);
+      const fallbackReferer = (/bilibili\.com|b23\.tv/i.test(rawUrl) || /bilivideo/i.test(directUrl))
+        ? "https://www.bilibili.com/"
+        : "https://www.douyin.com/";
+      nativeDownloadTasks[taskId] = { meta: m, retried };
+      window.chrome.webview.postMessage(JSON.stringify({
+        type: "downloadMedia",
+        taskId,
+        title: m.title || "shuyin_media",
+        url: m.play_url || (Array.isArray(m.backup_play_urls) ? m.backup_play_urls[0] : "") || "",
+        isGallery,
+        images: isGallery ? m.images : [],
+        referer: headers.Referer || headers.referer || fallbackReferer,
+        userAgent: headers["User-Agent"] || headers["user-agent"] || ""
+      }));
+      showToast("正在直连下载到 下载\\Shuyin ...");
+    }
+
+    function downloadMediaMeta(m) {
+      if (!m) return;
+      if (isNativeDesktopHost()) {
+        startNativeDownload(m, false);
+        return;
+      }
+      const isGallery = m.media_type === "gallery" && Array.isArray(m.images) && m.images.length > 0;
+      if (isGallery) {
+        window.open(m.images[0], "_blank");
+        showToast("已在新标签打开原图（使用「鼠音电脑版.exe」支持批量保存图集）");
+        return;
+      }
+      const url = getDirectMediaUrl(m);
+      if (!url) {
+        showToast("暂无可用直链，请先刷新直链");
+        return;
+      }
       window.open(url, "_blank");
-      showToast("已在新标签打开视频直链，可右键另存为");
+      showToast("已在新标签打开视频直链，右键视频可另存为（推荐使用「鼠音电脑版.exe」直接下载）");
+    }
+
+    function downloadCurrentVideo() {
+      downloadMediaMeta(state.playerMeta);
     }
 
     function toggleStageFullscreen() {

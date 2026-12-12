@@ -25,8 +25,8 @@ android {
         applicationId = "com.baijiu.shuyin"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "1.9.3"
+        versionCode = 15
+        versionName = "2.0.0"
 
         val supabaseUrl = readConfig("SHUYIN_SUPABASE_URL", "")
         val supabaseAnonKey = readConfig("SHUYIN_SUPABASE_ANON_KEY", "")

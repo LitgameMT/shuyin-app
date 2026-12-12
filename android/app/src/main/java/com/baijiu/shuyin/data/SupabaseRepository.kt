@@ -8,6 +8,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -627,32 +631,44 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
         }
     }
 
-    suspend fun saveImageToGallery(context: Context, imageUrl: String): Result<Unit> =
-        withContext(Dispatchers.IO) {
+    data class MediaDownloadResult(
+        val savedCount: Int,
+        val summary: String,
+        val refreshedMeta: DouyinMeta? = null
+    )
+
+    suspend fun saveImageToGallery(
+        context: Context,
+        imageUrl: String,
+        headers: Map<String, String> = emptyMap()
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ua = headers["User-Agent"]
+                ?: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1"
+            val referer = headers["Referer"]
+                ?: if (imageUrl.contains("hdslb.com")) "https://www.bilibili.com/" else "https://www.douyin.com/"
+            val req = Request.Builder()
+                .url(imageUrl)
+                .header("User-Agent", ua)
+                .header("Referer", referer)
+                .build()
+            val bytes = httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("下载图片失败(${resp.code})")
+                resp.body?.bytes() ?: throw IllegalStateException("图片内容为空")
+            }
+            val fileName = "shuyin_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}.jpg"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Shuyin")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("无法写入系统相册")
             runCatching {
-                val req = Request.Builder()
-                    .url(imageUrl)
-                    .header(
-                        "User-Agent",
-                        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1"
-                    )
-                    .build()
-                val bytes = httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IllegalStateException("下载图片失败(${resp.code})")
-                    resp.body?.bytes() ?: throw IllegalStateException("图片内容为空")
-                }
-                val fileName = "shuyin_${System.currentTimeMillis()}.jpg"
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Shuyin")
-                        put(MediaStore.Images.Media.IS_PENDING, 1)
-                    }
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: throw IllegalStateException("无法写入系统相册")
                 resolver.openOutputStream(uri)?.use { it.write(bytes) }
                     ?: throw IllegalStateException("无法打开相册输出流")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -660,8 +676,134 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                     values.put(MediaStore.Images.Media.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
                 }
+            }.onFailure {
+                runCatching { resolver.delete(uri, null, null) }
+            }.getOrThrow()
+        }
+    }
+
+    suspend fun downloadDouyinMediaToGallery(
+        context: Context,
+        initialMeta: DouyinMeta
+    ): Result<MediaDownloadResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val latestCached = ShuyinCacheManager.getCachedMeta(initialMeta.awemeId, initialMeta.rawUrl)?.meta
+            var meta = latestCached ?: initialMeta
+            var refreshedMeta: DouyinMeta? = null
+
+            if (meta.isGallery) {
+                val saveAttempt = runCatching {
+                    meta.images.forEach { imgUrl ->
+                        saveImageToGallery(context, imgUrl, meta.playHeaders).getOrThrow()
+                    }
+                    meta.images.size
+                }
+                val count = saveAttempt.getOrElse {
+                    if (meta.rawUrl.isNotBlank() || meta.awemeId.isNotBlank()) {
+                        val refreshed = parseDouyin(meta.rawUrl, meta.awemeId).getOrThrow()
+                        refreshedMeta = refreshed
+                        refreshed.images.forEach { imgUrl ->
+                            saveImageToGallery(context, imgUrl, refreshed.playHeaders).getOrThrow()
+                        }
+                        refreshed.images.size
+                    } else {
+                        throw it
+                    }
+                }
+                MediaDownloadResult(
+                    savedCount = count,
+                    summary = "已保存 ${count} 张图片到相册 Pictures/Shuyin",
+                    refreshedMeta = refreshedMeta
+                )
+            } else {
+                val attempt = runCatching {
+                    if (meta.playUrl.isBlank()) throw IllegalStateException("播放直链为空")
+                    saveVideoUsingCacheDataSource(context, meta)
+                }
+                attempt.getOrElse { firstErr ->
+                    if (meta.rawUrl.isNotBlank() || meta.awemeId.isNotBlank()) {
+                        val refreshed = parseDouyin(meta.rawUrl, meta.awemeId).getOrThrow()
+                        refreshedMeta = refreshed
+                        if (refreshed.playUrl.isBlank()) throw firstErr
+                        saveVideoUsingCacheDataSource(context, refreshed)
+                    } else {
+                        throw firstErr
+                    }
+                }
+                MediaDownloadResult(
+                    savedCount = 1,
+                    summary = "已保存视频到系统相册 Movies/Shuyin",
+                    refreshedMeta = refreshedMeta
+                )
             }
         }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun saveVideoUsingCacheDataSource(context: Context, meta: DouyinMeta) {
+        val defaultReferer = if (
+            meta.rawUrl.contains("bilibili", ignoreCase = true) ||
+            meta.rawUrl.contains("b23.tv", ignoreCase = true) ||
+            meta.playUrl.contains("bilivideo", ignoreCase = true)
+        ) {
+            "https://www.bilibili.com/"
+        } else {
+            "https://www.douyin.com/"
+        }
+        val headers = meta.playHeaders.ifEmpty {
+            mapOf(
+                "User-Agent" to "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1",
+                "Referer" to defaultReferer
+            )
+        }
+        val safeTitle = meta.title
+            .replace(Regex("""[\\/:*?"<>|\r\n]+"""), "_")
+            .trim()
+            .take(28)
+            .ifBlank { "video" }
+        val fileName = "shuyin_${safeTitle}_${System.currentTimeMillis()}.mp4"
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Shuyin")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("无法创建系统相册视频文件")
+
+        val dataSource = ShuyinCacheManager.createCachedDataSourceFactory(context, httpClient, headers)
+            .createDataSource()
+        val dataSpec = DataSpec.Builder()
+            .setUri(meta.playUrl)
+            .setKey(ShuyinCacheManager.stableVideoCacheKey(meta))
+            .build()
+
+        runCatching {
+            dataSource.open(dataSpec)
+            val out = resolver.openOutputStream(uri)
+                ?: throw IllegalStateException("无法写入相册输出流")
+            out.use { stream ->
+                val buf = ByteArray(32 * 1024)
+                while (true) {
+                    val read = dataSource.read(buf, 0, buf.size)
+                    if (read == C.RESULT_END_OF_INPUT) break
+                    if (read > 0) stream.write(buf, 0, read)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+        }.onFailure {
+            runCatching { resolver.delete(uri, null, null) }
+        }.also {
+            runCatching { dataSource.close() }
+        }.getOrThrow()
+    }
 
     @Serializable
     private data class RecallPayload(

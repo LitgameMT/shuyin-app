@@ -45,6 +45,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Headphones
@@ -233,6 +234,7 @@ fun PlayerScreen(
                     clearMode = clearMode,
                     autoPlayNext = autoPlayNext,
                     backgroundPlay = backgroundPlay,
+                    isGallery = targetMeta.isGallery,
                     onSelectSpeed = { playbackSpeed = it },
                     onToggleClearMode = {
                         clearMode = it
@@ -240,6 +242,22 @@ fun PlayerScreen(
                     },
                     onToggleAutoPlayNext = { autoPlayNext = it },
                     onToggleBackgroundPlay = { backgroundPlay = it },
+                    onSaveMedia = {
+                        menuTargetPage = null
+                        Toast.makeText(context, "开始下载保存到相册...", Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            repo.downloadDouyinMediaToGallery(context, targetMeta)
+                                .onSuccess { res ->
+                                    if (res.refreshedMeta != null) {
+                                        entries[targetIdx] = entries[targetIdx].copy(meta = res.refreshedMeta)
+                                    }
+                                    Toast.makeText(context, res.summary, Toast.LENGTH_LONG).show()
+                                }
+                                .onFailure {
+                                    Toast.makeText(context, it.message ?: "下载失败", Toast.LENGTH_LONG).show()
+                                }
+                        }
+                    },
                     onRefreshUrl = {
                         menuTargetPage = null
                         scope.launch {
@@ -1119,10 +1137,12 @@ private fun PlayerMenuBottomSheet(
     clearMode: Boolean,
     autoPlayNext: Boolean,
     backgroundPlay: Boolean,
+    isGallery: Boolean,
     onSelectSpeed: (Float) -> Unit,
     onToggleClearMode: (Boolean) -> Unit,
     onToggleAutoPlayNext: (Boolean) -> Unit,
     onToggleBackgroundPlay: (Boolean) -> Unit,
+    onSaveMedia: () -> Unit,
     onRefreshUrl: () -> Unit,
     onCopyLink: () -> Unit,
     onDismiss: () -> Unit
@@ -1213,8 +1233,25 @@ private fun PlayerMenuBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF2D5A4C),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onSaveMedia)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isGallery) "保存图集" else "下载视频", fontSize = 12.5.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = Color.White.copy(alpha = 0.08f),
@@ -1227,9 +1264,9 @@ private fun PlayerMenuBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(vertical = 12.dp)
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("刷新直链", fontSize = 13.sp, color = Color.White)
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("刷新直链", fontSize = 12.5.sp, color = Color.White)
                     }
                 }
                 Surface(
@@ -1244,9 +1281,9 @@ private fun PlayerMenuBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(vertical = 12.dp)
                     ) {
-                        Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("复制直链", fontSize = 13.sp, color = Color.White)
+                        Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("复制直链", fontSize = 12.5.sp, color = Color.White)
                     }
                 }
             }
@@ -1421,6 +1458,7 @@ private fun GalleryPlayerPage(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(pageCount = { meta.images.size.coerceAtLeast(1) })
     var isMuted by remember { mutableStateOf(false) }
     var expandDesc by remember { mutableStateOf(false) }
@@ -1605,6 +1643,18 @@ private fun GalleryPlayerPage(
                         onOpenComments
                     )
                     BiliActionIcon(Icons.Default.Star, formatCount(meta.collectCount)) {}
+                    BiliActionIcon(Icons.Default.Download, "保存") {
+                        Toast.makeText(context, "开始保存图集到相册...", Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            repo.downloadDouyinMediaToGallery(context, meta)
+                                .onSuccess { res ->
+                                    Toast.makeText(context, res.summary, Toast.LENGTH_LONG).show()
+                                }
+                                .onFailure {
+                                    Toast.makeText(context, it.message ?: "保存失败", Toast.LENGTH_LONG).show()
+                                }
+                        }
+                    }
                 }
             }
 

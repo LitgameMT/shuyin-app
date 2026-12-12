@@ -1,8 +1,13 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -16,6 +21,7 @@ namespace ShuyinDesktop
         [STAThread]
         static void Main()
         {
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
             bool createdNew;
             _singleInstanceMutex = new Mutex(true, "ShuyinDesktop_SingleInstance_Mutex", out createdNew);
             if (!createdNew)
@@ -146,17 +152,26 @@ namespace ShuyinDesktop
                 _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
                 _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
 
-                // 监听网页设置变更（关闭窗口后留在系统托盘）
+                // 监听网页消息（系统托盘设置、原生 CDN 直链下载等）
                 _webView.CoreWebView2.WebMessageReceived += (s, args) =>
                 {
                     try
                     {
                         string raw = args.TryGetWebMessageAsString();
-                        if (raw != null && raw.Contains("setCloseToTray"))
+                        if (string.IsNullOrEmpty(raw)) return;
+                        var jss = new JavaScriptSerializer();
+                        var msg = jss.Deserialize<Dictionary<string, object>>(raw);
+                        if (msg == null || !msg.ContainsKey("type")) return;
+                        string type = Convert.ToString(msg["type"]);
+                        if (type == "setCloseToTray")
                         {
-                            bool enabled = raw.Contains("\"enabled\":true");
+                            bool enabled = msg.ContainsKey("enabled") && Convert.ToBoolean(msg["enabled"]);
                             _closeToTray = enabled;
                             _trayToggleItem.Checked = enabled;
+                        }
+                        else if (type == "downloadMedia")
+                        {
+                            HandleNativeDownloadRequest(msg);
                         }
                     }
                     catch { }
@@ -227,6 +242,150 @@ namespace ShuyinDesktop
                 }
             }
             catch { }
+        }
+
+        private void NotifyWebDownloadResult(string taskId, string status, string message, string savedPath)
+        {
+            try
+            {
+                var jss = new JavaScriptSerializer();
+                var payload = new Dictionary<string, object>
+                {
+                    { "taskId", taskId ?? "" },
+                    { "status", status ?? "" },
+                    { "message", message ?? "" },
+                    { "savedPath", savedPath ?? "" }
+                };
+                string jsonStr = jss.Serialize(payload);
+                BeginInvoke((Action)(() =>
+                {
+                    try
+                    {
+                        if (_webView != null && _webView.CoreWebView2 != null)
+                        {
+                            _webView.CoreWebView2.ExecuteScriptAsync(
+                                "if(typeof window.onNativeDownloadEvent==='function') window.onNativeDownloadEvent(" + jsonStr + ");"
+                            );
+                        }
+                    }
+                    catch { }
+                }));
+            }
+            catch { }
+        }
+
+        private static string SanitizeFileName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return "shuyin_media";
+            foreach (char c in Path.GetInvalidFileNameChars())
+            {
+                name = name.Replace(c, '_');
+            }
+            name = name.Trim();
+            if (name.Length > 40) name = name.Substring(0, 40);
+            return string.IsNullOrEmpty(name) ? "shuyin_media" : name;
+        }
+
+        private static void DownloadFileFromCdn(string url, string destPath, string userAgent, string referer)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET";
+            req.Timeout = 120000;
+            req.ReadWriteTimeout = 120000;
+            req.AllowAutoRedirect = true;
+            req.UserAgent = string.IsNullOrEmpty(userAgent)
+                ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                : userAgent;
+            if (!string.IsNullOrEmpty(referer))
+            {
+                req.Referer = referer;
+            }
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var stream = resp.GetResponseStream())
+            using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write))
+            {
+                byte[] buf = new byte[32768];
+                int read;
+                while ((read = stream.Read(buf, 0, buf.Length)) > 0)
+                {
+                    fs.Write(buf, 0, read);
+                }
+            }
+        }
+
+        private void HandleNativeDownloadRequest(Dictionary<string, object> msg)
+        {
+            string taskId = msg.ContainsKey("taskId") ? Convert.ToString(msg["taskId"]) : "";
+            string title = msg.ContainsKey("title") ? Convert.ToString(msg["title"]) : "shuyin_media";
+            string url = msg.ContainsKey("url") ? Convert.ToString(msg["url"]) : "";
+            string referer = msg.ContainsKey("referer") ? Convert.ToString(msg["referer"]) : "https://www.douyin.com/";
+            string ua = msg.ContainsKey("userAgent") ? Convert.ToString(msg["userAgent"]) : "";
+            bool isGallery = msg.ContainsKey("isGallery") && Convert.ToBoolean(msg["isGallery"]);
+            var images = new List<string>();
+            if (msg.ContainsKey("images") && msg["images"] is ArrayList)
+            {
+                foreach (object o in (ArrayList)msg["images"])
+                {
+                    string u = Convert.ToString(o);
+                    if (!string.IsNullOrEmpty(u)) images.Add(u);
+                }
+            }
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    string dlRoot = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                        "Downloads",
+                        "Shuyin"
+                    );
+                    Directory.CreateDirectory(dlRoot);
+                    string safe = SanitizeFileName(title);
+                    string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+
+                    if (isGallery && images.Count > 0)
+                    {
+                        string firstPath = "";
+                        for (int i = 0; i < images.Count; i++)
+                        {
+                            string dest = Path.Combine(dlRoot, safe + "_" + stamp + "_" + (i + 1) + ".jpg");
+                            if (i == 0) firstPath = dest;
+                            DownloadFileFromCdn(images[i], dest, ua, referer);
+                        }
+                        NotifyWebDownloadResult(taskId, "success", "已保存 " + images.Count + " 张图片到 下载\\Shuyin", firstPath);
+                    }
+                    else
+                    {
+                        if (string.IsNullOrEmpty(url))
+                        {
+                            NotifyWebDownloadResult(taskId, "error", "直链为空", "");
+                            return;
+                        }
+                        string dest = Path.Combine(dlRoot, safe + "_" + stamp + ".mp4");
+                        DownloadFileFromCdn(url, dest, ua, referer);
+                        NotifyWebDownloadResult(taskId, "success", "已保存到 下载\\Shuyin\\" + Path.GetFileName(dest), dest);
+                    }
+                }
+                catch (WebException wex)
+                {
+                    int code = 0;
+                    var httpResp = wex.Response as HttpWebResponse;
+                    if (httpResp != null) code = (int)httpResp.StatusCode;
+                    if (code == 403 || code == 410 || code == 404)
+                    {
+                        NotifyWebDownloadResult(taskId, "expired", "直链已过期(" + code + ")", "");
+                    }
+                    else
+                    {
+                        NotifyWebDownloadResult(taskId, "error", "下载失败：" + wex.Message, "");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    NotifyWebDownloadResult(taskId, "error", "下载失败：" + ex.Message, "");
+                }
+            });
         }
 
         private void RestoreFromTray()

@@ -11,6 +11,18 @@ data class ChangelogRelease(
 object ChangelogData {
     val releases: List<ChangelogRelease> = listOf(
         ChangelogRelease(
+            versionName = "2.0.0",
+            versionCode = 15,
+            date = "2026-12-13",
+            title = "全端直链下载保存到本地相册（零服务器流量负担）",
+            highlights = listOf(
+                "手机端新增「下载视频 / 保存图集」：长按频道视频气泡或播放菜单一键保存无水印视频至系统相册 Movies/Shuyin（图集保存至 Pictures/Shuyin）",
+                "智能复用本地缓存：已看过的视频优先从本地磁盘缓存直接导出，未缓存部分直连原平台 CDN 下载，完全不消耗自建服务器流量",
+                "支持过期直链自动刷新重试，陈年老视频也能一键保存成功",
+                "电脑端「鼠音电脑版.exe」同步支持直链一键下载到电脑「下载/Shuyin」文件夹"
+            )
+        ),
+        ChangelogRelease(
             versionName = "1.9.3",
             versionCode = 14,
             date = "2026-12-13",
