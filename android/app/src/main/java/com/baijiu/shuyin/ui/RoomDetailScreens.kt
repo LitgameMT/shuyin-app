@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.baijiu.shuyin.data.ChatMessage
+import com.baijiu.shuyin.data.MessageTimeFormatter
 import com.baijiu.shuyin.data.Room
 import com.baijiu.shuyin.data.RoomMember
 import com.baijiu.shuyin.data.SupabaseRepository
@@ -471,12 +472,25 @@ fun RoomEssenceScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = msg.senderName.ifBlank { "匿名" },
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF2D5A4C)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = msg.senderName.ifBlank { "匿名" },
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF2D5A4C)
+                                    )
+                                    val timeStr = remember(msg.createdAt) { MessageTimeFormatter.formatShort(msg.createdAt) }
+                                    if (timeStr.isNotBlank()) {
+                                        Text(
+                                            text = timeStr,
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF8A948E)
+                                        )
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
                                         text = "定位",
@@ -742,12 +756,25 @@ fun RoomSearchScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(
-                                            text = msg.senderName.ifBlank { "匿名" },
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF2D5A4C)
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = msg.senderName.ifBlank { "匿名" },
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFF2D5A4C)
+                                            )
+                                            val timeStr = remember(msg.createdAt) { MessageTimeFormatter.formatShort(msg.createdAt) }
+                                            if (timeStr.isNotBlank()) {
+                                                Text(
+                                                    text = timeStr,
+                                                    fontSize = 10.sp,
+                                                    color = Color(0xFF8A948E)
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = when (msg.msgType) {
                                                 "douyin" -> "视频"
@@ -841,8 +868,12 @@ fun RoomSearchScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Spacer(Modifier.height(4.dp))
+                                        val timeStr = remember(msg.createdAt) { MessageTimeFormatter.formatShort(msg.createdAt) }
                                         Text(
-                                            text = "@${meta.author} · ${msg.senderName} 分享",
+                                            text = buildString {
+                                                append("@${meta.author} · ${msg.senderName} 分享")
+                                                if (timeStr.isNotBlank()) append(" · $timeStr")
+                                            },
                                             fontSize = 11.sp,
                                             color = Color(0xFF7B8781),
                                             maxLines = 1,

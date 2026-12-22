@@ -35,7 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -102,6 +102,7 @@ import coil.request.ImageRequest
 import com.baijiu.shuyin.data.ChatMessage
 import com.baijiu.shuyin.data.DouyinLinkDetector
 import com.baijiu.shuyin.data.DouyinMeta
+import com.baijiu.shuyin.data.MessageTimeFormatter
 import com.baijiu.shuyin.data.PlayerEntry
 import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.ReplyMeta
@@ -112,7 +113,8 @@ import kotlinx.coroutines.launch
 
 private data class FullscreenTextPreview(
     val senderName: String,
-    val text: String
+    val text: String,
+    val createdAt: String = ""
 )
 
 private const val COVER_UA =
@@ -221,7 +223,8 @@ fun ChatScreen(
                 val fullText = orig?.content?.takeIf { it.isNotBlank() } ?: reply.preview
                 previewTextTarget = FullscreenTextPreview(
                     senderName = orig?.senderName?.ifBlank { reply.senderName } ?: reply.senderName,
-                    text = fullText
+                    text = fullText,
+                    createdAt = orig?.createdAt.orEmpty()
                 )
             }
         }
@@ -347,81 +350,112 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(messages, key = { it.id }) { msg ->
-                            MessageItemRow(
-                                message = msg,
-                                isMine = msg.senderId == mySenderId,
-                                isHighlighted = highlightedMsgId == msg.id,
-                                onClickVideo = { openVideoFromMessage(msg) },
-                                onPreviewImage = { previewImageUrl = it },
-                                onClickReply = { handleClickReply(it) },
-                                onLocateReply = { locateOriginalMessage(it) },
-                                onReply = { replyingTo = msg.toReplyMeta() },
-                                onCopy = {
-                                    if (msg.msgType == "douyin") {
-                                        val m = msg.douyinMeta?.let { repo.getCachedVideoMeta(it.rawUrl, it.awemeId) ?: it }
-                                        val direct = m?.directMediaUrl().orEmpty()
-                                        if (direct.isNotBlank()) {
-                                            copyToClipboard("shuyin_direct_url", direct, "已复制视频直链")
-                                        } else {
-                                            Toast.makeText(context, "暂无可用直链，请点进播放后刷新直链", Toast.LENGTH_SHORT).show()
-                                        }
-                                    } else {
-                                        val txt = msg.content.orEmpty()
-                                        if (txt.isNotBlank()) copyToClipboard("shuyin_msg", txt)
+                        itemsIndexed(messages, key = { _, it -> it.id }) { index, msg ->
+                            val prevIso = messages.getOrNull(index - 1)?.createdAt
+                            val showTimeDivider = remember(prevIso, msg.createdAt) {
+                                MessageTimeFormatter.shouldShowDivider(prevIso, msg.createdAt)
+                            }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (showTimeDivider) {
+                                    val dividerLabel = remember(msg.createdAt) {
+                                        MessageTimeFormatter.formatDivider(msg.createdAt)
                                     }
-                                },
-                                onSaveImage = {
-                                    val url = msg.imageUrl
-                                    if (!url.isNullOrBlank()) {
-                                        scope.launch {
-                                            repo.saveImageToGallery(context, url)
-                                                .onSuccess { Toast.makeText(context, "图片已保存到相册", Toast.LENGTH_SHORT).show() }
-                                                .onFailure { Toast.makeText(context, it.message ?: "保存失败", Toast.LENGTH_SHORT).show() }
-                                        }
-                                    }
-                                },
-                                onSaveMedia = {
-                                    val meta = msg.douyinMeta
-                                    if (meta != null) {
-                                        Toast.makeText(context, "开始下载保存到相册...", Toast.LENGTH_SHORT).show()
-                                        scope.launch {
-                                            repo.downloadDouyinMediaToGallery(context, meta)
-                                                .onSuccess { res ->
-                                                    Toast.makeText(context, res.summary, Toast.LENGTH_LONG).show()
-                                                }
-                                                .onFailure {
-                                                    Toast.makeText(context, it.message ?: "下载失败", Toast.LENGTH_LONG).show()
-                                                }
-                                        }
-                                    }
-                                },
-                                onToggleEssence = {
-                                    val nextVal = !msg.isEssence
-                                    scope.launch {
-                                        repo.toggleMessageEssence(room.id, msg.id, nextVal)
-                                            .onSuccess { updated ->
-                                                appendUnique(updated)
-                                                Toast.makeText(
-                                                    context,
-                                                    if (nextVal) "已设为群精华" else "已移出群精华",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                    if (dividerLabel.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 4.dp, bottom = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                            ) {
+                                                Text(
+                                                    text = dividerLabel,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                                                )
                                             }
-                                            .onFailure { Toast.makeText(context, it.message ?: "操作失败", Toast.LENGTH_SHORT).show() }
-                                    }
-                                },
-                                onRecall = {
-                                    scope.launch {
-                                        repo.recallMessage(room.id, msg.id)
-                                            .onSuccess { updated ->
-                                                appendUnique(updated)
-                                                Toast.makeText(context, "已撤回消息", Toast.LENGTH_SHORT).show()
-                                            }
-                                            .onFailure { Toast.makeText(context, it.message ?: "撤回失败", Toast.LENGTH_SHORT).show() }
+                                        }
                                     }
                                 }
-                            )
+                                MessageItemRow(
+                                    message = msg,
+                                    isMine = msg.senderId == mySenderId,
+                                    isHighlighted = highlightedMsgId == msg.id,
+                                    onClickVideo = { openVideoFromMessage(msg) },
+                                    onPreviewImage = { previewImageUrl = it },
+                                    onClickReply = { handleClickReply(it) },
+                                    onLocateReply = { locateOriginalMessage(it) },
+                                    onReply = { replyingTo = msg.toReplyMeta() },
+                                    onCopy = {
+                                        if (msg.msgType == "douyin") {
+                                            val m = msg.douyinMeta?.let { repo.getCachedVideoMeta(it.rawUrl, it.awemeId) ?: it }
+                                            val direct = m?.directMediaUrl().orEmpty()
+                                            if (direct.isNotBlank()) {
+                                                copyToClipboard("shuyin_direct_url", direct, "已复制视频直链")
+                                            } else {
+                                                Toast.makeText(context, "暂无可用直链，请点进播放后刷新直链", Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else {
+                                            val txt = msg.content.orEmpty()
+                                            if (txt.isNotBlank()) copyToClipboard("shuyin_msg", txt)
+                                        }
+                                    },
+                                    onSaveImage = {
+                                        val url = msg.imageUrl
+                                        if (!url.isNullOrBlank()) {
+                                            scope.launch {
+                                                repo.saveImageToGallery(context, url)
+                                                    .onSuccess { Toast.makeText(context, "图片已保存到相册", Toast.LENGTH_SHORT).show() }
+                                                    .onFailure { Toast.makeText(context, it.message ?: "保存失败", Toast.LENGTH_SHORT).show() }
+                                            }
+                                        }
+                                    },
+                                    onSaveMedia = {
+                                        val meta = msg.douyinMeta
+                                        if (meta != null) {
+                                            Toast.makeText(context, "开始下载保存到相册...", Toast.LENGTH_SHORT).show()
+                                            scope.launch {
+                                                repo.downloadDouyinMediaToGallery(context, meta)
+                                                    .onSuccess { res ->
+                                                        Toast.makeText(context, res.summary, Toast.LENGTH_LONG).show()
+                                                    }
+                                                    .onFailure {
+                                                        Toast.makeText(context, it.message ?: "下载失败", Toast.LENGTH_LONG).show()
+                                                    }
+                                            }
+                                        }
+                                    },
+                                    onToggleEssence = {
+                                        val nextVal = !msg.isEssence
+                                        scope.launch {
+                                            repo.toggleMessageEssence(room.id, msg.id, nextVal)
+                                                .onSuccess { updated ->
+                                                    appendUnique(updated)
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (nextVal) "已设为群精华" else "已移出群精华",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                                .onFailure { Toast.makeText(context, it.message ?: "操作失败", Toast.LENGTH_SHORT).show() }
+                                        }
+                                    },
+                                    onRecall = {
+                                        scope.launch {
+                                            repo.recallMessage(room.id, msg.id)
+                                                .onSuccess { updated ->
+                                                    appendUnique(updated)
+                                                    Toast.makeText(context, "已撤回消息", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .onFailure { Toast.makeText(context, it.message ?: "撤回失败", Toast.LENGTH_SHORT).show() }
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -701,8 +735,11 @@ fun ChatScreen(
                         .navigationBarsPadding(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    val fullTime = remember(targetText.createdAt) {
+                        MessageTimeFormatter.formatFull(targetText.createdAt)
+                    }
                     Text(
-                        text = "来自 ${targetText.senderName}",
+                        text = if (fullTime.isNotBlank()) "来自 ${targetText.senderName} · $fullTime" else "来自 ${targetText.senderName}",
                         fontSize = 13.sp,
                         color = Color(0xFF5A6660)
                     )
@@ -769,17 +806,48 @@ private fun MessageItemRow(
             .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
     ) {
+        val timeText = remember(message.createdAt) {
+            MessageTimeFormatter.formatShort(message.createdAt)
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         ) {
+            if (isMine && message.isEssence) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = Color(0xFFFFF3D1)
+                ) {
+                    Text(
+                        text = "★ 精华",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF9C6B00),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            if (isMine && timeText.isNotBlank()) {
+                Text(
+                    text = timeText,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                )
+            }
             Text(
                 text = message.senderName.ifBlank { "匿名" },
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (message.isEssence) {
+            if (!isMine && timeText.isNotBlank()) {
+                Text(
+                    text = timeText,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                )
+            }
+            if (!isMine && message.isEssence) {
                 Surface(
                     shape = RoundedCornerShape(4.dp),
                     color = Color(0xFFFFF3D1)

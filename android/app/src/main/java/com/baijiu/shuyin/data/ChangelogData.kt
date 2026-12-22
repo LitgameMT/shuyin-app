@@ -11,6 +11,17 @@ data class ChangelogRelease(
 object ChangelogData {
     val releases: List<ChangelogRelease> = listOf(
         ChangelogRelease(
+            versionName = "2.0.1",
+            versionCode = 16,
+            date = "2026-12-22",
+            title = "新增消息时间戳与时段分隔线",
+            highlights = listOf(
+                "根据用户反馈，每条消息气泡上方均新增发送时间戳（当天显示时:分，昨天显示昨天 时:分，更早显示日期与时间）",
+                "聊天消息间隔超过 5 分钟或跨天时，自动插入居中时间分隔标签，回顾上下文更清晰",
+                "群精华、查找聊天内容与全屏查看文字详情页同步显示消息发送时间"
+            )
+        ),
+        ChangelogRelease(
             versionName = "2.0.0",
             versionCode = 15,
             date = "2026-12-13",

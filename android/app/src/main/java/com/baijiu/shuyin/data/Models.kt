@@ -174,3 +174,62 @@ object DouyinLinkDetector {
 
     fun containsDouyinLink(text: String?): Boolean = extractUrl(text) != null
 }
+
+object MessageTimeFormatter {
+    private val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+    private val monthDayFmt = java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")
+    private val yearFmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private val dividerMonthDayFmt = java.time.format.DateTimeFormatter.ofPattern("M月d日 HH:mm")
+    private val dividerYearFmt = java.time.format.DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm")
+    private val fullFmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+    fun parseToLocal(iso: String?): java.time.ZonedDateTime? {
+        val raw = iso?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val zone = java.time.ZoneId.systemDefault()
+        return runCatching {
+            java.time.OffsetDateTime.parse(raw).atZoneSameInstant(zone)
+        }.getOrElse {
+            runCatching {
+                java.time.Instant.parse(raw).atZone(zone)
+            }.getOrNull()
+        }
+    }
+
+    fun formatShort(iso: String?): String {
+        val dt = parseToLocal(iso) ?: return ""
+        val now = java.time.ZonedDateTime.now()
+        val today = now.toLocalDate()
+        return when {
+            dt.toLocalDate() == today -> dt.format(timeFmt)
+            dt.toLocalDate() == today.minusDays(1) -> "昨天 ${dt.format(timeFmt)}"
+            dt.year == now.year -> dt.format(monthDayFmt)
+            else -> dt.format(yearFmt)
+        }
+    }
+
+    fun formatDivider(iso: String?): String {
+        val dt = parseToLocal(iso) ?: return ""
+        val now = java.time.ZonedDateTime.now()
+        val today = now.toLocalDate()
+        return when {
+            dt.toLocalDate() == today -> dt.format(timeFmt)
+            dt.toLocalDate() == today.minusDays(1) -> "昨天 ${dt.format(timeFmt)}"
+            dt.year == now.year -> dt.format(dividerMonthDayFmt)
+            else -> dt.format(dividerYearFmt)
+        }
+    }
+
+    fun formatFull(iso: String?): String {
+        val dt = parseToLocal(iso) ?: return ""
+        return dt.format(fullFmt)
+    }
+
+    fun shouldShowDivider(prevIso: String?, currIso: String?): Boolean {
+        val curr = parseToLocal(currIso) ?: return false
+        val prev = parseToLocal(prevIso) ?: return true
+        if (prev.toLocalDate() != curr.toLocalDate()) return true
+        val diffSeconds = kotlin.math.abs(java.time.Duration.between(prev, curr).seconds)
+        return diffSeconds >= 5 * 60L
+    }
+}
