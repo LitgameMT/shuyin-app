@@ -23,6 +23,60 @@ const PLATFORM_HOSTS = {
     "www.iesdouyin.com": true,
 };
 
+// 允许的平台域名后缀白名单（防重定向 SSRF）
+const ALLOWED_REDIRECT_SUFFIXES = [
+    "douyin.com",
+    "iesdouyin.com",
+    "snssdk.com",
+    "amemv.com",
+    "douyinvod.com",
+    "douyinpic.com",
+    "bytedance.com",
+    "bytecdn.cn",
+    "byteimg.com",
+    "bytegoofy.com",
+    "bytetos.com",
+    "toutiao.com",
+    "ixigua.com",
+    "pstatp.com",
+    "zjcdn.com",
+    "bilibili.com",
+    "b23.tv",
+    "bilivideo.com",
+    "bilivideo.cn",
+    "hdslb.com",
+    "acgvideo.com",
+    "biliapi.net",
+    "biliapi.com",
+    "akamaized.net",
+];
+
+function isIpLiteral(hostname) {
+    if (!hostname) return true;
+    const h = hostname.replace(/^\[|\]$/g, "");
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return true;
+    if (h.includes(":")) return true; // IPv6
+    return false;
+}
+
+function isAllowedUpstreamUrl(rawUrl, allowedSuffixes = ALLOWED_REDIRECT_SUFFIXES) {
+    let parsed;
+    try {
+        parsed = new URL(rawUrl);
+    } catch {
+        return false;
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== "80" && parsed.port !== "443") return false;
+    const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    if (!hostname || hostname === "localhost" || hostname.endsWith(".local") || hostname.endsWith(".internal")) {
+        return false;
+    }
+    if (isIpLiteral(hostname)) return false;
+    return allowedSuffixes.some((sfx) => hostname === sfx || hostname.endsWith(`.${sfx}`));
+}
+
 const CORS_HEADERS = {
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "GET,POST,OPTIONS",
@@ -173,6 +227,9 @@ function extractFirstUrl(text) {
 }
 
 async function followRedirectsToPlatform(startUrl, max = 8) {
+    if (!isAllowedUpstreamUrl(startUrl)) {
+        return null;
+    }
     let current = startUrl;
     for (let i = 0; i < max; i += 1) {
         const currentHost = host(current);
@@ -181,7 +238,7 @@ async function followRedirectsToPlatform(startUrl, max = 8) {
         }
 
         const next = await requestLocation(current);
-        if (!next) {
+        if (!next || !isAllowedUpstreamUrl(next)) {
             break;
         }
         current = next;
@@ -192,6 +249,9 @@ async function followRedirectsToPlatform(startUrl, max = 8) {
 }
 
 async function requestLocation(url) {
+    if (!isAllowedUpstreamUrl(url)) {
+        return null;
+    }
     const response = await fetch(url, {
         method: "GET",
         redirect: "manual",
@@ -834,7 +894,7 @@ function formatPublishTime(createTime) {
 
 // 有界探测主视频真实字节大小：单次 HEAD、不下载正文，拿不到一律 0（契约允许未知）
 async function probeVideoSize(url) {
-    if (!url) {
+    if (!url || !isAllowedUpstreamUrl(url)) {
         return 0;
     }
     try {
@@ -1005,9 +1065,10 @@ async function resolveBvid(urlOrId) {
   const direct = s.match(/\b(BV[0-9A-Za-z]{10})\b/);
   if (direct) return direct[1];
   const url = extractShareUrl(s);
-  if (!url) return "";
+  if (!url || !isAllowedUpstreamUrl(url)) return "";
   let cur = url;
   for (let i = 0; i < 4; i++) {
+    if (!isAllowedUpstreamUrl(cur)) break;
     const resp = await fetch(cur, {
       method: "GET",
       redirect: "manual",
@@ -1016,6 +1077,7 @@ async function resolveBvid(urlOrId) {
     const loc = resp.headers.get("location");
     if (!loc) break;
     const next = loc.startsWith("http") ? loc : new URL(loc, cur).toString();
+    if (!isAllowedUpstreamUrl(next)) break;
     const m = next.match(/\b(BV[0-9A-Za-z]{10})\b/);
     if (m) return m[1];
     cur = next;
@@ -1137,10 +1199,11 @@ async function resolveAwemeIdQuick(urlOrId) {
   const direct = String(urlOrId || "").match(/(\d{15,22})/);
   if (direct) return direct[1];
   const url = extractShareUrl(urlOrId);
-  if (!url) return "";
+  if (!url || !isAllowedUpstreamUrl(url)) return "";
   try {
     let cur = url;
     for (let i = 0; i < 4; i++) {
+      if (!isAllowedUpstreamUrl(cur)) break;
       const resp = await fetch(cur, {
         method: "GET",
         redirect: "manual",
@@ -1149,6 +1212,7 @@ async function resolveAwemeIdQuick(urlOrId) {
       const loc = resp.headers.get("location");
       if (!loc) break;
       const next = loc.startsWith("http") ? loc : new URL(loc, cur).toString();
+      if (!isAllowedUpstreamUrl(next)) break;
       const m = next.match(/(\d{15,22})/);
       if (m) return m[1];
       cur = next;
@@ -1201,6 +1265,13 @@ Deno.serve(async (req) => {
       awemeIdInput = String(body.aweme_id || "").trim();
     }
 
+    if (urlInput.length > 1000 || awemeIdInput.length > 128) {
+      return new Response(
+        JSON.stringify({ ok: false, error: "输入长度超出限制" }),
+        { status: 400, headers: SHUYIN_CORS }
+      );
+    }
+
     if (action === "comments") {
       if (isBilibiliInput(awemeIdInput || urlInput)) {
         const comments = await fetchBilibiliComments(awemeIdInput || urlInput);
@@ -1232,12 +1303,12 @@ Deno.serve(async (req) => {
     }
 
     let targetUrl = extractShareUrl(urlInput);
-    if (!targetUrl && awemeIdInput) {
+    if (!targetUrl && /^[1-9][0-9]{15,19}$/.test(awemeIdInput)) {
       targetUrl = "https://www.douyin.com/video/" + awemeIdInput;
     }
-    if (!targetUrl) {
+    if (!targetUrl || !isAllowedUpstreamUrl(targetUrl)) {
       return new Response(
-        JSON.stringify({ ok: false, error: "未在输入文本中识别到抖音或 B 站链接" }),
+        JSON.stringify({ ok: false, error: "未在输入文本中识别到有效的抖音或 B 站链接" }),
         { status: 400, headers: SHUYIN_CORS }
       );
     }
