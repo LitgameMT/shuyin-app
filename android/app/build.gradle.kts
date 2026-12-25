@@ -25,8 +25,8 @@ android {
         applicationId = "com.baijiu.shuyin"
         minSdk = 26
         targetSdk = 34
-        versionCode = 16
-        versionName = "2.0.1"
+        versionCode = 17
+        versionName = "2.1.0"
 
         val supabaseUrl = readConfig("SHUYIN_SUPABASE_URL", "")
         val supabaseAnonKey = readConfig("SHUYIN_SUPABASE_ANON_KEY", "")
@@ -97,8 +97,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Media3 (ExoPlayer) 用于高清无水印视频及图集 BGM 播放与本地磁盘缓存
+    // Media3 (ExoPlayer) 用于高清无水印视频、网易云音乐后台播控及本地磁盘缓存
     implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-session:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-datasource:1.4.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.4.1")

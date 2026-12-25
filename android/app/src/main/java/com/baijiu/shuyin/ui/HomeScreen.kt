@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -190,6 +191,12 @@ fun HomeScreen(
             ) {
                 Icon(Icons.Default.Add, contentDescription = "加入或创建频道")
             }
+        },
+        bottomBar = {
+            MusicMiniPlayerBar(
+                modifier = Modifier.navigationBarsPadding(),
+                onOpenFull = { com.baijiu.shuyin.player.ShuyinMusicController.expandPlayer() }
+            )
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->

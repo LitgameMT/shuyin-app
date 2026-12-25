@@ -321,6 +321,7 @@ namespace ShuyinDesktop
             string referer = msg.ContainsKey("referer") ? Convert.ToString(msg["referer"]) : "https://www.douyin.com/";
             string ua = msg.ContainsKey("userAgent") ? Convert.ToString(msg["userAgent"]) : "";
             bool isGallery = msg.ContainsKey("isGallery") && Convert.ToBoolean(msg["isGallery"]);
+            bool isAudio = msg.ContainsKey("isAudio") && Convert.ToBoolean(msg["isAudio"]);
             var images = new List<string>();
             if (msg.ContainsKey("images") && msg["images"] is ArrayList)
             {
@@ -354,6 +355,46 @@ namespace ShuyinDesktop
                             DownloadFileFromCdn(images[i], dest, ua, referer);
                         }
                         NotifyWebDownloadResult(taskId, "success", "已保存 " + images.Count + " 张图片到 下载\\Shuyin", firstPath);
+                    }
+                    else if (isAudio)
+                    {
+                        if (string.IsNullOrEmpty(url))
+                        {
+                            NotifyWebDownloadResult(taskId, "error", "音乐直链为空", "");
+                            return;
+                        }
+                        string dest = Path.Combine(dlRoot, safe + "_" + stamp + ".mp3");
+                        string audioRef = string.IsNullOrEmpty(referer) ? "https://music.163.com/" : referer;
+                        var req = (HttpWebRequest)WebRequest.Create(url);
+                        req.Method = "GET";
+                        req.Timeout = 120000;
+                        req.ReadWriteTimeout = 120000;
+                        req.AllowAutoRedirect = true;
+                        req.UserAgent = string.IsNullOrEmpty(ua)
+                            ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                            : ua;
+                        req.Referer = audioRef;
+                        using (var resp = (HttpWebResponse)req.GetResponse())
+                        {
+                            string ctype = (resp.ContentType ?? "").ToLowerInvariant();
+                            string finalPath = resp.ResponseUri != null ? resp.ResponseUri.AbsolutePath : "";
+                            if (ctype.Contains("text/html") || finalPath.Contains("/404"))
+                            {
+                                NotifyWebDownloadResult(taskId, "error", "该歌曲为 VIP 或版权受限曲目，无法直接下载", "");
+                                return;
+                            }
+                            using (var stream = resp.GetResponseStream())
+                            using (var fs = new FileStream(dest, FileMode.Create, FileAccess.Write))
+                            {
+                                byte[] buf = new byte[32768];
+                                int read;
+                                while ((read = stream.Read(buf, 0, buf.Length)) > 0)
+                                {
+                                    fs.Write(buf, 0, read);
+                                }
+                            }
+                        }
+                        NotifyWebDownloadResult(taskId, "success", "已保存音乐到 下载\\Shuyin\\" + Path.GetFileName(dest), dest);
                     }
                     else
                     {

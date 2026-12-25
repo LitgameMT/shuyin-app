@@ -111,4 +111,10 @@ class LocalPrefs(context: Context) {
     fun setSkippedUpdateVersionCode(versionCode: Int) {
         prefs.edit().putInt("skipped_update_version_code", versionCode).apply()
     }
+
+    fun isMusicBackgroundPlayEnabled(): Boolean = prefs.getBoolean("music_bg_play", true)
+
+    fun setMusicBackgroundPlayEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("music_bg_play", enabled).apply()
+    }
 }

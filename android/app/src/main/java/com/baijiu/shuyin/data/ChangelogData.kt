@@ -11,6 +11,18 @@ data class ChangelogRelease(
 object ChangelogData {
     val releases: List<ChangelogRelease> = listOf(
         ChangelogRelease(
+            versionName = "2.1.0",
+            versionCode = 17,
+            date = "2026-12-25",
+            title = "网易云音乐解析、苹果风轻简播放器与后台通知栏播控",
+            highlights = listOf(
+                "支持直接粘贴或分享网易云音乐链接（music.163.com / y.music.163.com / 163cn.tv），自动解析歌名、歌手、专辑封面与 MP3 直链，群聊内展示专属音乐卡片",
+                "全新苹果音乐风格 × 鼠音森林配色轻量播放器：封面播放缩放动效、进度条拖动、LRC 同步歌词、列表循环/单曲循环/随机播放与悬浮迷你播放条",
+                "音乐默认支持后台播放（可在播放器菜单或设置中随时关闭），接入标准 Media3 MediaSessionService，适配小米/华为/荣耀/OPPO/vivo 等国产机型通知栏、锁屏与控制中心播控",
+                "支持一键下载 MP3 到手机 Music/Shuyin 或电脑 下载\\Shuyin，直连网易云 CDN 零服务器流量消耗，VIP/版权受限曲目自动友好提示"
+            )
+        ),
+        ChangelogRelease(
             versionName = "2.0.1",
             versionCode = 16,
             date = "2026-12-22",

@@ -41,12 +41,13 @@ data class DouyinMeta(
     val author: String = "未知作者",
     @SerialName("author_avatar") val authorAvatar: String = "",
     @SerialName("publish_time") val publishTime: String = "",
+    val album: String = "",
     @SerialName("digg_count") val diggCount: Long = 0L,
     @SerialName("comment_count") val commentCount: Long = 0L,
     @SerialName("collect_count") val collectCount: Long = 0L,
     @SerialName("share_count") val shareCount: Long = 0L,
     @SerialName("cover_url") val coverUrl: String = "",
-    @SerialName("media_type") val mediaType: String = "video", // "video" | "gallery"
+    @SerialName("media_type") val mediaType: String = "video", // "video" | "gallery" | "audio"
     @SerialName("play_url") val playUrl: String = "",
     @SerialName("backup_play_urls") val backupPlayUrls: List<String> = emptyList(),
     val images: List<String> = emptyList(),
@@ -56,6 +57,9 @@ data class DouyinMeta(
     @SerialName("parsed_at") val parsedAt: String = ""
 ) {
     val isGallery: Boolean get() = mediaType == "gallery" && images.isNotEmpty()
+    val isAudio: Boolean get() = mediaType == "audio"
+    val isNeteaseMusic: Boolean
+        get() = isAudio || rawUrl.contains("music.163.com", ignoreCase = true) || awemeId.startsWith("ncm_")
 
     fun directMediaUrl(): String {
         if (isGallery) return images.joinToString("\n")
@@ -89,7 +93,10 @@ data class ChatMessage(
 ) {
     fun toReplyMeta(): ReplyMeta {
         val text = when (msgType) {
-            "douyin" -> "[视频] " + (douyinMeta?.title?.take(36) ?: "抖音作品")
+            "douyin" -> when {
+                douyinMeta?.isAudio == true -> "[音乐] " + (douyinMeta.title.take(36).ifBlank { "网易云歌曲" })
+                else -> "[视频] " + (douyinMeta?.title?.take(36) ?: "抖音作品")
+            }
             "image" -> "[图片]"
             else -> content.orEmpty().take(50)
         }
@@ -152,9 +159,61 @@ data class AppRelease(
     @SerialName("created_at") val createdAt: String = ""
 )
 
+@Serializable
+data class NeteaseLyricsResponse(
+    val ok: Boolean = false,
+    @SerialName("aweme_id") val awemeId: String = "",
+    val lyrics: String = "",
+    val tlyric: String = "",
+    val error: String? = null
+)
+
+data class LyricLine(
+    val timeMs: Long,
+    val text: String,
+    val trans: String = ""
+)
+
+object LrcParser {
+    private val lineRegex = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
+
+    private fun parseMap(raw: String): List<Pair<Long, String>> {
+        if (raw.isBlank()) return emptyList()
+        val out = mutableListOf<Pair<Long, String>>()
+        for (rawLine in raw.lines()) {
+            val matches = lineRegex.findAll(rawLine).toList()
+            if (matches.isEmpty()) continue
+            val text = rawLine.replace(lineRegex, "").trim()
+            if (text.isEmpty()) continue
+            for (m in matches) {
+                val min = m.groupValues[1].toLongOrNull() ?: 0L
+                val sec = m.groupValues[2].toLongOrNull() ?: 0L
+                val fracRaw = m.groupValues[3]
+                val ms = when (fracRaw.length) {
+                    1 -> fracRaw.toLong() * 100L
+                    2 -> fracRaw.toLong() * 10L
+                    3 -> fracRaw.toLong()
+                    else -> 0L
+                }
+                out.add((min * 60_000L + sec * 1_000L + ms) to text)
+            }
+        }
+        return out.sortedBy { it.first }
+    }
+
+    fun parse(raw: String, trans: String = ""): List<LyricLine> {
+        val main = parseMap(raw)
+        if (main.isEmpty()) return emptyList()
+        val tMap = parseMap(trans).associate { (it.first / 100L) to it.second }
+        return main.map { (time, text) ->
+            LyricLine(timeMs = time, text = text, trans = tMap[time / 100L].orEmpty())
+        }
+    }
+}
+
 object DouyinLinkDetector {
     private val regex = Regex(
-        """https?://[^\s"'<>]*(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*""",
+        """https?://[^\s"'<>]*(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv|music\.163\.com|163cn\.tv)[^\s"'<>]*""",
         RegexOption.IGNORE_CASE
     )
     private val bvRegex = Regex("""\bBV[0-9A-Za-z]{10}\b""")

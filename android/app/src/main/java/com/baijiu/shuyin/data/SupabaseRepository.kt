@@ -682,6 +682,29 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
         }
     }
 
+    suspend fun fetchLyrics(urlOrId: String): Result<NeteaseLyricsResponse> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (baseUrl, key) = requireConfig()
+                val payload = fullJson.encodeToString(
+                    mapOf("action" to "lyrics", "aweme_id" to urlOrId, "url" to urlOrId)
+                )
+                val req = baseRequest("$baseUrl/functions/v1/parse-douyin", key)
+                    .post(payload.toRequestBody(jsonMedia))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    val parsed = runCatching {
+                        json.decodeFromString<NeteaseLyricsResponse>(body)
+                    }.getOrNull()
+                    if (!resp.isSuccessful || parsed == null || !parsed.ok) {
+                        throw IllegalStateException(parsed?.error ?: "歌词加载失败(${resp.code})")
+                    }
+                    parsed
+                }
+            }
+        }
+
     suspend fun downloadDouyinMediaToGallery(
         context: Context,
         initialMeta: DouyinMeta
@@ -691,7 +714,28 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
             var meta = latestCached ?: initialMeta
             var refreshedMeta: DouyinMeta? = null
 
-            if (meta.isGallery) {
+            if (meta.isAudio) {
+                val attempt = runCatching {
+                    val audioUrl = meta.playUrl.ifBlank { meta.musicUrl }
+                    if (audioUrl.isBlank()) throw IllegalStateException("音频直链为空")
+                    saveAudioToMusicDir(context, meta.copy(playUrl = audioUrl))
+                }
+                val fileName = attempt.getOrElse { firstErr ->
+                    if (meta.rawUrl.isNotBlank() || meta.awemeId.isNotBlank()) {
+                        val refreshed = parseDouyin(meta.rawUrl, meta.awemeId).getOrThrow()
+                        refreshedMeta = refreshed
+                        if (refreshed.playUrl.isBlank()) throw firstErr
+                        saveAudioToMusicDir(context, refreshed)
+                    } else {
+                        throw firstErr
+                    }
+                }
+                MediaDownloadResult(
+                    savedCount = 1,
+                    summary = "已保存音乐到 Music/Shuyin/$fileName",
+                    refreshedMeta = refreshedMeta
+                )
+            } else if (meta.isGallery) {
                 val saveAttempt = runCatching {
                     meta.images.forEach { imgUrl ->
                         saveImageToGallery(context, imgUrl, meta.playHeaders).getOrThrow()
@@ -737,6 +781,75 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 )
             }
         }
+    }
+
+    private fun saveAudioToMusicDir(context: Context, meta: DouyinMeta): String {
+        val headers = meta.playHeaders.ifEmpty {
+            mapOf(
+                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "Referer" to "https://music.163.com/"
+            )
+        }
+        val safeTitle = meta.title
+            .replace(Regex("""[\\/:*?"<>|\r\n]+"""), "_")
+            .trim()
+            .take(32)
+            .ifBlank { "music" }
+        val safeArtist = meta.author
+            .replace(Regex("""[\\/:*?"<>|\r\n]+"""), "_")
+            .trim()
+            .take(20)
+        val fileName = if (safeArtist.isNotBlank()) {
+            "${safeTitle} - ${safeArtist}.mp3"
+        } else {
+            "${safeTitle}.mp3"
+        }
+        val reqBuilder = Request.Builder().url(meta.playUrl)
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        val req = reqBuilder.build()
+
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("音乐下载失败(${resp.code})")
+            }
+            val ctype = resp.header("Content-Type").orEmpty().lowercase()
+            if (ctype.contains("text/html") || resp.request.url.encodedPath.contains("/404")) {
+                throw IllegalStateException("该歌曲为 VIP 或版权受限曲目，无法直接下载")
+            }
+            val body = resp.body ?: throw IllegalStateException("音频响应为空")
+            val values = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+                put(MediaStore.Audio.Media.TITLE, meta.title.ifBlank { safeTitle })
+                put(MediaStore.Audio.Media.ARTIST, meta.author.ifBlank { "未知歌手" })
+                if (meta.album.isNotBlank()) {
+                    put(MediaStore.Audio.Media.ALBUM, meta.album)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/Shuyin")
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
+                }
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("无法创建系统音乐文件")
+            runCatching {
+                resolver.openOutputStream(uri)?.use { out ->
+                    body.byteStream().use { input ->
+                        input.copyTo(out, bufferSize = 32 * 1024)
+                    }
+                } ?: throw IllegalStateException("无法写入音乐文件")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val done = ContentValues().apply {
+                        put(MediaStore.Audio.Media.IS_PENDING, 0)
+                    }
+                    resolver.update(uri, done, null, null)
+                }
+            }.onFailure {
+                runCatching { resolver.delete(uri, null, null) }
+            }.getOrThrow()
+        }
+        return fileName
     }
 
     @OptIn(UnstableApi::class)

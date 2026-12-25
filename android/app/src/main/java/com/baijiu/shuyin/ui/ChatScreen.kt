@@ -108,6 +108,7 @@ import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.ReplyMeta
 import com.baijiu.shuyin.data.Room
 import com.baijiu.shuyin.data.SupabaseRepository
+import com.baijiu.shuyin.player.ShuyinMusicController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -174,7 +175,24 @@ fun ChatScreen(
     }
 
     fun openVideoFromMessage(clickedMsg: ChatMessage) {
-        val videoMsgs = messages.filter { !it.isRecalled && it.msgType == "douyin" && it.douyinMeta != null }
+        val clickedMeta = clickedMsg.douyinMeta ?: return
+        if (clickedMeta.isAudio) {
+            val audioMsgs = messages.filter {
+                !it.isRecalled && it.msgType == "douyin" && it.douyinMeta?.isAudio == true
+            }
+            if (audioMsgs.isEmpty()) return
+            val idx = audioMsgs.indexOfFirst { it.id == clickedMsg.id }.coerceAtLeast(0)
+            ShuyinMusicController.playQueue(
+                context = context,
+                tracks = audioMsgs.map { it.douyinMeta!! },
+                startIndex = idx,
+                expand = true
+            )
+            return
+        }
+        val videoMsgs = messages.filter {
+            !it.isRecalled && it.msgType == "douyin" && it.douyinMeta != null && !it.douyinMeta.isAudio
+        }
         val entries = videoMsgs.map { PlayerEntry(meta = it.douyinMeta!!, replyMeta = it.toReplyMeta()) }
         if (entries.isEmpty()) return
         val idx = videoMsgs.indexOfFirst { it.id == clickedMsg.id }.coerceAtLeast(0)
@@ -395,7 +413,8 @@ fun ChatScreen(
                                             val m = msg.douyinMeta?.let { repo.getCachedVideoMeta(it.rawUrl, it.awemeId) ?: it }
                                             val direct = m?.directMediaUrl().orEmpty()
                                             if (direct.isNotBlank()) {
-                                                copyToClipboard("shuyin_direct_url", direct, "已复制视频直链")
+                                                val toast = if (m?.isAudio == true) "已复制音乐直链" else "已复制视频直链"
+                                                copyToClipboard("shuyin_direct_url", direct, toast)
                                             } else {
                                                 Toast.makeText(context, "暂无可用直链，请点进播放后刷新直链", Toast.LENGTH_SHORT).show()
                                             }
@@ -417,7 +436,8 @@ fun ChatScreen(
                                     onSaveMedia = {
                                         val meta = msg.douyinMeta
                                         if (meta != null) {
-                                            Toast.makeText(context, "开始下载保存到相册...", Toast.LENGTH_SHORT).show()
+                                            val startTip = if (meta.isAudio) "开始下载 MP3 到 Music/Shuyin..." else "开始下载保存到相册..."
+                                            Toast.makeText(context, startTip, Toast.LENGTH_SHORT).show()
                                             scope.launch {
                                                 repo.downloadDouyinMediaToGallery(context, meta)
                                                     .onSuccess { res ->
@@ -461,6 +481,11 @@ fun ChatScreen(
                 }
             }
 
+            // 悬浮迷你音乐播放条（后台播放音乐时显示，点按展开全屏播放器）
+            MusicMiniPlayerBar(
+                onOpenFull = { ShuyinMusicController.expandPlayer() }
+            )
+
             // 引用回复提示条
             if (replyingTo != null) {
                 Surface(
@@ -495,7 +520,7 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "已识别抖音 / B站链接，发送后将自动解析为高清封面卡片",
+                        text = "已识别抖音 / B站 / 网易云音乐链接，发送后将自动解析为播放卡片",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -937,13 +962,23 @@ private fun MessageItemRow(
                 "douyin" -> {
                     val meta = message.douyinMeta
                     if (meta != null) {
-                        DouyinCardBubble(
-                            meta = meta,
-                            note = message.content,
-                            isMine = isMine,
-                            onClick = onClickVideo,
-                            onLongClick = { showActionPopup = true }
-                        )
+                        if (meta.isAudio) {
+                            MusicCardBubble(
+                                meta = meta,
+                                note = message.content,
+                                isMine = isMine,
+                                onClick = onClickVideo,
+                                onLongClick = { showActionPopup = true }
+                            )
+                        } else {
+                            DouyinCardBubble(
+                                meta = meta,
+                                note = message.content,
+                                isMine = isMine,
+                                onClick = onClickVideo,
+                                onLongClick = { showActionPopup = true }
+                            )
+                        }
                     }
                 }
 
@@ -1277,6 +1312,144 @@ private fun DouyinCardBubble(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MusicCardBubble(
+    meta: DouyinMeta,
+    note: String?,
+    isMine: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val durText = remember(meta.durationMs) {
+        if (meta.durationMs <= 0L) "" else {
+            val s = meta.durationMs / 1000L
+            "%d:%02d".format(s / 60L, s % 60L)
+        }
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF172721),
+        tonalElevation = 2.dp,
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .widthIn(min = 240.dp, max = 290.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF233A31)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (meta.coverUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(meta.coverUrl)
+                                .addHeader("Referer", "https://music.163.com/")
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = meta.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = "播放音乐",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = meta.title.ifBlank { "未知歌曲" },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    val sub = buildString {
+                        append(meta.author.ifBlank { "未知歌手" })
+                        val alb = meta.album.ifBlank { meta.publishTime }
+                        if (alb.isNotBlank()) append(" · $alb")
+                    }
+                    Text(
+                        text = sub,
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.68f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFF8CC4A8).copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = "网易云音乐",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF9AD4B7),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                        if (durText.isNotBlank()) {
+                            Text(
+                                text = durText,
+                                fontSize = 10.sp,
+                                color = Color.White.copy(alpha = 0.52f)
+                            )
+                        }
+                    }
+                }
+            }
+            if (!note.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isMine) {
+                        Color(0xFF2B493E)
+                    } else {
+                        Color.White.copy(alpha = 0.08f)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "留言：$note",
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
                 }
             }
         }

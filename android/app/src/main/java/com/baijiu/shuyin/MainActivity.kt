@@ -1,14 +1,21 @@
 package com.baijiu.shuyin
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,11 +55,14 @@ import com.baijiu.shuyin.data.PlayerEntry
 import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.Room
 import com.baijiu.shuyin.data.SupabaseRepository
+import com.baijiu.shuyin.player.ShuyinMusicController
+import com.baijiu.shuyin.player.ShuyinMusicService
 import com.baijiu.shuyin.ui.AccountSettingsScreen
 import com.baijiu.shuyin.ui.CacheSettingsScreen
 import com.baijiu.shuyin.ui.ChangelogScreen
 import com.baijiu.shuyin.ui.ChatScreen
 import com.baijiu.shuyin.ui.HomeScreen
+import com.baijiu.shuyin.ui.MusicPlayerScreen
 import com.baijiu.shuyin.ui.PlayerScreen
 import com.baijiu.shuyin.ui.SettingsDrawerOverlay
 import com.baijiu.shuyin.ui.SettingsPage
@@ -74,8 +84,10 @@ class MainActivity : ComponentActivity() {
 
         prefs = LocalPrefs(applicationContext)
         repo = SupabaseRepository(prefs)
+        ShuyinMusicController.init(applicationContext)
 
         handleShareIntent(intent)
+        handleMusicIntent(intent)
 
         setContent {
             ShuyinTheme {
@@ -103,6 +115,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleShareIntent(intent)
+        handleMusicIntent(intent)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            ShuyinMusicController.onAppMovedToBackground()
+        }
+    }
+
+    private fun handleMusicIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(ShuyinMusicService.EXTRA_OPEN_MUSIC_PLAYER, false) == true) {
+            ShuyinMusicController.expandPlayer()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -146,6 +172,24 @@ private fun ShuyinRoot(
     onToast: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val musicState by ShuyinMusicController.state.collectAsState()
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    var notifAsked by remember { mutableStateOf(false) }
+    LaunchedEffect(musicState.currentTrack?.awemeId) {
+        if (musicState.currentTrack != null && !notifAsked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifAsked = true
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
     var rooms by remember { mutableStateOf(prefs.getSavedRooms()) }
     var activeRoom by remember { mutableStateOf<Room?>(null) }
     var activePlaylist by remember { mutableStateOf<PlayerPlaylist?>(null) }
@@ -228,7 +272,11 @@ private fun ShuyinRoot(
                 onUserChanged = { userRefreshKey++ },
                 onOpenRoom = { activeRoom = it },
                 onOpenPlayer = { meta ->
-                    activePlaylist = PlayerPlaylist(listOf(PlayerEntry(meta)), 0, roomId = null)
+                    if (meta.isAudio) {
+                        ShuyinMusicController.playQueue(context, listOf(meta), 0, expand = true)
+                    } else {
+                        activePlaylist = PlayerPlaylist(listOf(PlayerEntry(meta)), 0, roomId = null)
+                    }
                 },
                 onOpenSettingsDrawer = { showSettingsDrawer = true },
                 onShareClipboardUrl = { onRequestShareUrl(it) },
@@ -281,6 +329,14 @@ private fun ShuyinRoot(
                 playlist = activePlaylist!!,
                 repo = repo,
                 onBack = { activePlaylist = null }
+            )
+        }
+
+        // Apple Music × 鼠音风格全屏音乐播放器（收起后不中断后台播放）
+        if (musicState.isExpanded && musicState.currentTrack != null) {
+            MusicPlayerScreen(
+                repo = repo,
+                onCollapse = { ShuyinMusicController.collapsePlayer() }
             )
         }
     }
@@ -401,7 +457,11 @@ private fun ShuyinRoot(
                                     .onSuccess { meta ->
                                         onDismissClipboard(incomingShareUrl)
                                         onClearIncomingShare()
-                                        activePlaylist = PlayerPlaylist(listOf(PlayerEntry(meta)), 0, roomId = null)
+                                        if (meta.isAudio) {
+                                            ShuyinMusicController.playQueue(context, listOf(meta), 0, expand = true)
+                                        } else {
+                                            activePlaylist = PlayerPlaylist(listOf(PlayerEntry(meta)), 0, roomId = null)
+                                        }
                                     }
                                     .onFailure {
                                         onToast(it.message ?: "解析失败")

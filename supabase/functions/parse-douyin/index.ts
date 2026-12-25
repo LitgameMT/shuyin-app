@@ -49,6 +49,9 @@ const ALLOWED_REDIRECT_SUFFIXES = [
     "biliapi.net",
     "biliapi.com",
     "akamaized.net",
+    "music.163.com",
+    "163cn.tv",
+    "126.net",
 ];
 
 function isIpLiteral(hostname) {
@@ -1050,9 +1053,137 @@ const SHUYIN_BILI_UA =
 
 function extractShareUrl(input) {
   const m = String(input || "").match(
-    /https?:\/\/[^\s"'<>]*(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv)[^\s"'<>]*/i
+    /https?:\/\/[^\s"'<>]*(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv|music\.163\.com|163cn\.tv)[^\s"'<>]*/i
   );
   return m ? m[0].replace(/[，。！？、）】》)\]]+$/, "") : "";
+}
+
+function isNeteaseInput(urlOrId) {
+  const s = String(urlOrId || "");
+  return /(?:music\.163\.com|163cn\.tv|\bncm_\d+\b)/i.test(s);
+}
+
+async function resolveNeteaseSongId(urlOrId) {
+  const s = String(urlOrId || "").trim();
+  const ncm = s.match(/\bncm_(\d+)\b/i);
+  if (ncm) return ncm[1];
+  const directId = s.match(/[?&#]id=(\d{4,15})/i);
+  if (directId) return directId[1];
+  const url = extractShareUrl(s);
+  if (!url || !isAllowedUpstreamUrl(url)) return "";
+  let cur = url;
+  for (let i = 0; i < 4; i++) {
+    if (!isAllowedUpstreamUrl(cur)) break;
+    const m = cur.match(/[?&#]id=(\d{4,15})/i) || cur.match(/\/song\/(\d{4,15})/i);
+    if (m) return m[1];
+    try {
+      const resp = await fetch(cur, {
+        method: "GET",
+        redirect: "manual",
+        headers: { "User-Agent": SHUYIN_BILI_UA },
+      });
+      const loc = resp.headers.get("location");
+      if (!loc) break;
+      const next = loc.startsWith("http") ? loc : new URL(loc, cur).toString();
+      if (!isAllowedUpstreamUrl(next)) break;
+      cur = next;
+    } catch {
+      break;
+    }
+  }
+  const finalMatch = cur.match(/[?&#]id=(\d{4,15})/i) || cur.match(/\/song\/(\d{4,15})/i);
+  return finalMatch ? finalMatch[1] : "";
+}
+
+async function parseNeteaseMusic(urlOrId) {
+  const songId = await resolveNeteaseSongId(urlOrId);
+  if (!songId) {
+    throw new Error("未能从链接中识别到网易云歌曲 ID");
+  }
+  const ncmHeaders = {
+    "User-Agent": SHUYIN_BILI_UA,
+    "Referer": "https://music.163.com/",
+  };
+  const detailResp = await fetch(
+    `https://music.163.com/api/song/detail/?id=${encodeURIComponent(songId)}&ids=%5B${encodeURIComponent(songId)}%5D`,
+    { headers: ncmHeaders }
+  );
+  const detailJson = await detailResp.json().catch(() => null);
+  const song = detailJson?.songs?.[0];
+  if (!song) {
+    throw new Error("未查询到该网易云歌曲信息，请确认链接有效");
+  }
+
+  const outerUrl = `https://music.163.com/song/media/outer/url?id=${songId}.mp3`;
+  let backupUrls = [outerUrl];
+  try {
+    const probeResp = await fetch(outerUrl, {
+      method: "GET",
+      redirect: "manual",
+      headers: ncmHeaders,
+    });
+    const loc = probeResp.headers.get("location") || "";
+    if (loc && /\/404(?:$|\?|#)/i.test(loc)) {
+      throw new Error("该歌曲为 VIP 或版权受限曲目，暂无法通过外链直链播放");
+    }
+    if (loc && /^https?:\/\//i.test(loc)) {
+      backupUrls.push(toHttps(loc) || loc);
+    }
+  } catch (e) {
+    if (String(e?.message || "").includes("VIP")) throw e;
+  }
+
+  const artists = Array.isArray(song.artists)
+    ? song.artists.map((a) => String(a?.name || "").trim()).filter(Boolean).join(" / ")
+    : "";
+  const albumName = String(song.album?.name || "").trim();
+  const coverUrl = toHttps(String(song.album?.picUrl || "")) || "";
+
+  return {
+    aweme_id: `ncm_${songId}`,
+    raw_url: `https://music.163.com/song?id=${songId}`,
+    title: String(song.name || "未知歌曲").trim(),
+    author: artists || "未知歌手",
+    author_avatar: coverUrl,
+    publish_time: albumName,
+    album: albumName,
+    digg_count: 0,
+    comment_count: 0,
+    collect_count: 0,
+    share_count: 0,
+    cover_url: coverUrl,
+    media_type: "audio",
+    play_url: outerUrl,
+    backup_play_urls: backupUrls.filter((v, i, a) => v && a.indexOf(v) === i),
+    images: [],
+    music_url: outerUrl,
+    duration_ms: Number(song.duration || 0),
+    play_headers: {
+      "User-Agent": SHUYIN_BILI_UA,
+      "Referer": "https://music.163.com/",
+    },
+    parsed_at: new Date().toISOString(),
+  };
+}
+
+async function fetchNeteaseLyrics(urlOrId) {
+  const songId = await resolveNeteaseSongId(urlOrId);
+  if (!songId) throw new Error("未能识别网易云歌曲 ID");
+  const resp = await fetch(
+    `https://music.163.com/api/song/lyric?id=${encodeURIComponent(songId)}&lv=1&tv=1`,
+    {
+      headers: {
+        "User-Agent": SHUYIN_BILI_UA,
+        "Referer": "https://music.163.com/",
+      },
+    }
+  );
+  const data = await resp.json().catch(() => ({}));
+  return {
+    aweme_id: `ncm_${songId}`,
+    lyrics: String(data?.lrc?.lyric || ""),
+    tlyric: String(data?.tlyric?.lyric || ""),
+  };
 }
 
 function isBilibiliInput(urlOrId) {
@@ -1272,7 +1403,27 @@ Deno.serve(async (req) => {
       );
     }
 
+    if (action === "lyrics") {
+      if (isNeteaseInput(awemeIdInput || urlInput)) {
+        const lrc = await fetchNeteaseLyrics(awemeIdInput || urlInput);
+        return new Response(
+          JSON.stringify({ ok: true, ...lrc }),
+          { status: 200, headers: SHUYIN_CORS }
+        );
+      }
+      return new Response(
+        JSON.stringify({ ok: true, lyrics: "", tlyric: "" }),
+        { status: 200, headers: SHUYIN_CORS }
+      );
+    }
+
     if (action === "comments") {
+      if (isNeteaseInput(awemeIdInput || urlInput)) {
+        return new Response(
+          JSON.stringify({ ok: true, aweme_id: awemeIdInput, comments: [] }),
+          { status: 200, headers: SHUYIN_CORS }
+        );
+      }
       if (isBilibiliInput(awemeIdInput || urlInput)) {
         const comments = await fetchBilibiliComments(awemeIdInput || urlInput);
         return new Response(
@@ -1292,6 +1443,14 @@ Deno.serve(async (req) => {
         JSON.stringify({ ok: true, aweme_id: aid, comments }),
         { status: 200, headers: SHUYIN_CORS }
       );
+    }
+
+    if (isNeteaseInput(urlInput || awemeIdInput)) {
+      const ncmResult = await parseNeteaseMusic(urlInput || awemeIdInput);
+      return new Response(JSON.stringify({ ok: true, data: ncmResult }), {
+        status: 200,
+        headers: SHUYIN_CORS,
+      });
     }
 
     if (isBilibiliInput(urlInput || awemeIdInput)) {

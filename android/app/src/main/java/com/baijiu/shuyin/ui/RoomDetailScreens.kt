@@ -777,7 +777,7 @@ fun RoomSearchScreen(
                                         }
                                         Text(
                                             text = when (msg.msgType) {
-                                                "douyin" -> "视频"
+                                                "douyin" -> if (msg.douyinMeta?.isAudio == true) "音乐" else "视频"
                                                 "image" -> "图片"
                                                 else -> "定位原文 ›"
                                             },
@@ -788,7 +788,10 @@ fun RoomSearchScreen(
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = when (msg.msgType) {
-                                            "douyin" -> "[视频] ${msg.douyinMeta?.title.orEmpty()} · @${msg.douyinMeta?.author.orEmpty()}"
+                                            "douyin" -> {
+                                                val prefix = if (msg.douyinMeta?.isAudio == true) "[音乐]" else "[视频]"
+                                                "$prefix ${msg.douyinMeta?.title.orEmpty()} · @${msg.douyinMeta?.author.orEmpty()}"
+                                            }
                                             "image" -> "[图片]"
                                             else -> msg.content.orEmpty()
                                         },

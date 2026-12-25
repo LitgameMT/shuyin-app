@@ -47,10 +47,14 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.collectAsState
+import com.baijiu.shuyin.player.ShuyinMusicController
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -288,6 +292,44 @@ fun SettingsDrawerOverlay(
                                     }
                                 }
                             )
+                            HorizontalDivider(
+                                color = Color(0xFFF0F2F0),
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            val musicBgState by ShuyinMusicController.state.collectAsState()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        ShuyinMusicController.setBackgroundPlayEnabled(!musicBgState.backgroundPlayEnabled)
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Headset,
+                                    contentDescription = null,
+                                    tint = Color(0xFF2D5A4C),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "音乐后台播放",
+                                        fontSize = 15.sp,
+                                        color = Color(0xFF1B1F1D)
+                                    )
+                                    Text(
+                                        text = "默认开启 · 切出后在通知栏继续播控",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF8A948E)
+                                    )
+                                }
+                                Switch(
+                                    checked = musicBgState.backgroundPlayEnabled,
+                                    onCheckedChange = { ShuyinMusicController.setBackgroundPlayEnabled(it) }
+                                )
+                            }
                         }
                     }
 
