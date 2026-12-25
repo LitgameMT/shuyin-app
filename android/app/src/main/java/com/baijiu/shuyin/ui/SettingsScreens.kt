@@ -48,12 +48,15 @@ import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Headset
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.baijiu.shuyin.player.ShuyinMusicController
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -125,12 +128,16 @@ fun SettingsDrawerOverlay(
     onCheckUpdate: () -> Unit
 ) {
     val context = LocalContext.current
+    val localPrefs = remember(context) { LocalPrefs(context) }
     var cacheTotalText by remember { mutableStateOf("计算中...") }
+    var showGateKeyDialog by remember { mutableStateOf(false) }
+    var hasGateKey by remember { mutableStateOf(localPrefs.getMusicGateKey().isNotBlank()) }
 
     LaunchedEffect(visible) {
         if (visible) {
             val stats = ShuyinCacheManager.computeStats(context)
             cacheTotalText = ShuyinCacheManager.formatBytes(stats.totalBytes)
+            hasGateKey = localPrefs.getMusicGateKey().isNotBlank()
         }
     }
 
@@ -330,23 +337,89 @@ fun SettingsDrawerOverlay(
                                     onCheckedChange = { ShuyinMusicController.setBackgroundPlayEnabled(it) }
                                 )
                             }
+                            HorizontalDivider(
+                                color = Color(0xFFF0F2F0),
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            DrawerMenuItem(
+                                icon = Icons.Default.Key,
+                                title = "解析口令",
+                                trailingText = if (hasGateKey) "已配置" else "未配置",
+                                highlightTrailing = hasGateKey,
+                                onClick = { showGateKeyDialog = true }
+                            )
                         }
                     }
 
                     Spacer(Modifier.weight(1f))
 
-                    // 底部品牌签名
-                    Text(
-                        text = "鼠音 · 轻量全平台聚合播放轻社交软件",
-                        fontSize = 11.sp,
-                        color = Color(0xFF8A948E),
+                    // 底部品牌签名与私域用途声明
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .padding(bottom = 6.dp)
-                    )
+                    ) {
+                        Text(
+                            text = "鼠音 · 轻量全平台聚合播放轻社交软件",
+                            fontSize = 11.sp,
+                            color = Color(0xFF8A948E)
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "私域小工具 · 仅限本人与朋友交流使用，无批量下载",
+                            fontSize = 10.sp,
+                            color = Color(0xFFA2ACA6)
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (showGateKeyDialog) {
+        var gateInput by remember(showGateKeyDialog) { mutableStateOf(localPrefs.getMusicGateKey()) }
+        AlertDialog(
+            onDismissRequest = { showGateKeyDialog = false },
+            title = { Text("高级 · 解析口令") },
+            text = {
+                Column {
+                    Text(
+                        text = "仅限私域朋友填写，用于开启网易云高清直链解析；不填仍可正常使用其他功能。口令仅保存在本机。",
+                        fontSize = 12.sp,
+                        color = Color(0xFF5E6A64)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = gateInput,
+                        onValueChange = { gateInput = it },
+                        label = { Text("解析口令（留空清除）") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    localPrefs.setMusicGateKey(gateInput.trim())
+                    hasGateKey = gateInput.trim().isNotBlank()
+                    showGateKeyDialog = false
+                    Toast.makeText(
+                        context,
+                        if (hasGateKey) "已保存解析口令" else "已清除解析口令",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGateKeyDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 }
 

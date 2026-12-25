@@ -117,4 +117,10 @@ class LocalPrefs(context: Context) {
     fun setMusicBackgroundPlayEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("music_bg_play", enabled).apply()
     }
+
+    fun getMusicGateKey(): String = prefs.getString("music_gate_key", "")?.trim().orEmpty()
+
+    fun setMusicGateKey(key: String) {
+        prefs.edit().putString("music_gate_key", key.trim()).apply()
+    }
 }

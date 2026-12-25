@@ -51,6 +51,7 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
 
     // 频道会话内存 + 磁盘双层缓存：重启 App 或切回频道均秒开不白屏
     private val roomMessagesCache = ConcurrentHashMap<String, List<ChatMessage>>()
+    private val parseLastAtMs = ConcurrentHashMap<String, Long>()
 
     fun getCachedMessages(roomId: String): List<ChatMessage> {
         roomMessagesCache[roomId]?.let { return it }
@@ -106,6 +107,15 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
             .header("apikey", key)
         if (key.startsWith("eyJ")) {
             builder.header("Authorization", "Bearer $key")
+        }
+        return builder
+    }
+
+    private fun parseFunctionRequest(baseUrl: String, key: String): Request.Builder {
+        val builder = baseRequest("$baseUrl/functions/v1/parse-douyin", key)
+        val gateKey = prefs.getMusicGateKey()
+        if (gateKey.isNotBlank()) {
+            builder.header("x-shuyin-key", gateKey)
         }
         return builder
     }
@@ -479,8 +489,18 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
         withContext(Dispatchers.IO) {
             runCatching {
                 val (baseUrl, key) = requireConfig()
+                val debounceKey = (urlOrText.trim() + "|" + awemeId.trim()).lowercase()
+                val nowMs = System.currentTimeMillis()
+                val lastMs = parseLastAtMs[debounceKey] ?: 0L
+                if (debounceKey != "|" && nowMs - lastMs in 1..2000L) {
+                    val cached = ShuyinCacheManager.getCachedMeta(awemeId, urlOrText)?.meta
+                    if (cached != null && !cached.isExpiredSoon()) return@runCatching cached
+                    throw IllegalStateException("操作太快，请 2 秒后再试")
+                }
+                parseLastAtMs[debounceKey] = nowMs
+
                 val payload = ParseDouyinRequest(url = urlOrText, aweme_id = awemeId)
-                val req = baseRequest("$baseUrl/functions/v1/parse-douyin", key)
+                val req = parseFunctionRequest(baseUrl, key)
                     .post(json.encodeToString(payload).toRequestBody(jsonMedia))
                     .build()
 
@@ -491,7 +511,7 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                     }.getOrNull()
 
                     if (!resp.isSuccessful || parsed == null || !parsed.ok || parsed.data == null) {
-                        val errMsg = parsed?.error ?: "抖音解析服务异常(${resp.code})"
+                        val errMsg = parsed?.error ?: "解析服务异常(${resp.code})"
                         throw IllegalStateException(errMsg)
                     }
                     ShuyinCacheManager.saveCachedMeta(parsed.data)
@@ -499,6 +519,13 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 }
             }
         }
+
+    suspend fun resolveFreshAudioMeta(meta: DouyinMeta): DouyinMeta {
+        val latest = ShuyinCacheManager.getCachedMeta(meta.awemeId, meta.rawUrl)?.meta ?: meta
+        if (!latest.isExpiredSoon() && latest.playUrl.isNotBlank()) return latest
+        if (latest.rawUrl.isBlank() && latest.awemeId.isBlank()) return latest
+        return parseDouyin(latest.rawUrl, latest.awemeId).getOrDefault(latest)
+    }
 
     suspend fun sendDouyinMessage(
         roomId: String,
@@ -689,7 +716,7 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
                 val payload = fullJson.encodeToString(
                     mapOf("action" to "lyrics", "aweme_id" to urlOrId, "url" to urlOrId)
                 )
-                val req = baseRequest("$baseUrl/functions/v1/parse-douyin", key)
+                val req = parseFunctionRequest(baseUrl, key)
                     .post(payload.toRequestBody(jsonMedia))
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
@@ -715,6 +742,13 @@ class SupabaseRepository(private val prefs: LocalPrefs) {
             var refreshedMeta: DouyinMeta? = null
 
             if (meta.isAudio) {
+                if (meta.isExpiredSoon() && (meta.rawUrl.isNotBlank() || meta.awemeId.isNotBlank())) {
+                    val fresh = parseDouyin(meta.rawUrl, meta.awemeId).getOrNull()
+                    if (fresh != null) {
+                        meta = fresh
+                        refreshedMeta = fresh
+                    }
+                }
                 val attempt = runCatching {
                     val audioUrl = meta.playUrl.ifBlank { meta.musicUrl }
                     if (audioUrl.isBlank()) throw IllegalStateException("音频直链为空")

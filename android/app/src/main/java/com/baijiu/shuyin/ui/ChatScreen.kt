@@ -182,12 +182,28 @@ fun ChatScreen(
             }
             if (audioMsgs.isEmpty()) return
             val idx = audioMsgs.indexOfFirst { it.id == clickedMsg.id }.coerceAtLeast(0)
-            ShuyinMusicController.playQueue(
-                context = context,
-                tracks = audioMsgs.map { it.douyinMeta!! },
-                startIndex = idx,
-                expand = true
-            )
+            val rawTracks = audioMsgs.map { it.douyinMeta!! }
+            val clickedTrack = rawTracks[idx]
+            if (clickedTrack.isExpiredSoon()) {
+                Toast.makeText(context, "直链已过期，正在自动刷新...", Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    val fresh = repo.resolveFreshAudioMeta(clickedTrack)
+                    val updatedList = rawTracks.toMutableList().apply { this[idx] = fresh }
+                    ShuyinMusicController.playQueue(
+                        context = context,
+                        tracks = updatedList,
+                        startIndex = idx,
+                        expand = true
+                    )
+                }
+            } else {
+                ShuyinMusicController.playQueue(
+                    context = context,
+                    tracks = rawTracks,
+                    startIndex = idx,
+                    expand = true
+                )
+            }
             return
         }
         val videoMsgs = messages.filter {
@@ -1422,6 +1438,33 @@ private fun MusicCardBubble(
                                 color = Color(0xFF9AD4B7),
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )
+                        }
+                        if (meta.isTrial) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFFFB74D).copy(alpha = 0.22f)
+                            ) {
+                                Text(
+                                    text = "试听片段",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFFFCC80),
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        } else if (meta.bitrate >= 320000) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.White.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "320K",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
                         }
                         if (durText.isNotBlank()) {
                             Text(

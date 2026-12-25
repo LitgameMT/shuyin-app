@@ -1468,7 +1468,7 @@
       <div class="drawer-card">
         <button class="drawer-item" onclick="closeSettingsDrawer(); openChangelogModal()">
           <span>📜 更新日志</span>
-          <span class="drawer-item-sub">v2.1.0 ›</span>
+          <span class="drawer-item-sub">v2.2.0 ›</span>
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); openCacheModal()">
           <span>🧹 缓存设置</span>
@@ -1476,10 +1476,35 @@
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); checkAppUpdate(true)">
           <span>🔄 检查更新</span>
-          <span class="drawer-item-sub" id="drawerUpdateSub">v2.1.0 ›</span>
+          <span class="drawer-item-sub" id="drawerUpdateSub">v2.2.0 ›</span>
+        </button>
+        <button class="drawer-item" onclick="closeSettingsDrawer(); openGateKeyModal()">
+          <span>🔑 解析口令</span>
+          <span class="drawer-item-sub" id="drawerGateKeySub">未配置 ›</span>
         </button>
       </div>
-      <div style="margin-top:auto;text-align:center;font-size:11px;color:var(--text-muted)">鼠音 · 轻量全平台聚合播放轻社交软件</div>
+      <div style="margin-top:auto;text-align:center;font-size:11px;color:var(--text-muted);line-height:1.6">
+        鼠音 · 轻量全平台聚合播放轻社交软件<br/>
+        <span style="font-size:10px;opacity:.8">私域小工具 · 仅限本人与朋友交流使用，无批量下载</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 高级 · 解析口令弹窗 -->
+  <div class="modal-backdrop" id="gateKeyModal" onclick="if(event.target===this) closeModal('gateKeyModal')">
+    <div class="modal-card" style="width:420px">
+      <div class="modal-title">高级 · 解析口令</div>
+      <div style="font-size:12px;color:var(--text-muted);line-height:1.6;margin-bottom:12px">
+        仅限私域朋友填写，用于开启网易云高清直链解析；不填仍可正常使用其他功能。口令仅保存在本机浏览器/桌面配置中，不会上传或写进代码。
+      </div>
+      <div class="field">
+        <label>解析口令（留空清除）</label>
+        <input id="gateKeyInput" type="password" placeholder="粘贴口令..." autocomplete="off" />
+      </div>
+      <div class="modal-actions">
+        <button class="btn-outline" onclick="closeModal('gateKeyModal')">取消</button>
+        <button class="btn-primary" onclick="saveGateKey()">保存</button>
+      </div>
     </div>
   </div>
 
@@ -1757,9 +1782,18 @@
   <script>
     const DEFAULT_SUPABASE_URL = "https://hfolpjufjrbhscckbhsk.supabase.co";
     const DEFAULT_SUPABASE_KEY = "sb_publishable_VJkaQUOtlZ7zlOw7suvRgQ_lvc2RcUa";
-    const APP_VERSION = "2.1.0";
-    const APP_VERSION_CODE = 17;
+    const APP_VERSION = "2.2.0";
+    const APP_VERSION_CODE = 18;
     const CHANGELOG_RELEASES = [
+      {
+        version: "2.2.0", date: "2026-12-25", title: "网易云高清直链门禁、CDN 节点兜底与过期自动刷新",
+        highlights: [
+          "设置抽屉新增「高级 · 解析口令」（仅存本机，不硬编码进安装包），支持私域朋友开启 320K 高清直链解析",
+          "云端接入网易云 V3 详情与播放接口，新增 authSecret CDN 节点自动切换兜底与歌单/专辑链接拦截提示",
+          "音乐直链过期（约 20 分钟）后，点播或下载时自动无感刷新最新直链；试听片段自动显眼标注「试听片段」",
+          "补齐私域用途说明与频率防抖保护，零凭据入库"
+        ]
+      },
       {
         version: "2.1.0", date: "2026-12-25", title: "网易云音乐解析、苹果风轻简播放器与后台播放",
         highlights: [
@@ -2453,6 +2487,7 @@
                   <div class="music-card-sub">${escapeHtml(sub)}</div>
                   <div class="music-card-badges">
                     <span class="music-card-pill">网易云音乐</span>
+                    ${m.is_trial ? `<span class="music-card-pill" style="color:#FFCC80;background:rgba(255,183,77,0.22)">试听片段</span>` : (Number(m.bitrate || 0) >= 320000 ? `<span class="music-card-pill" style="color:rgba(255,255,255,0.88);background:rgba(255,255,255,0.14)">320K</span>` : "")}
                     ${durTxt ? `<span class="music-card-dur">${escapeHtml(durTxt)}</span>` : ""}
                   </div>
                 </div>
@@ -2763,10 +2798,51 @@
       }
     }
 
+    const parseDebounceMap = new Map();
+
+    function getGateKey() {
+      return String(localStorage.getItem("shuyin_gate_key") || "").trim();
+    }
+
+    function updateGateKeyUI() {
+      const el = document.getElementById("drawerGateKeySub");
+      if (el) el.textContent = getGateKey() ? "已配置 ›" : "未配置 ›";
+    }
+
+    function openGateKeyModal() {
+      document.getElementById("gateKeyInput").value = getGateKey();
+      openModal("gateKeyModal");
+    }
+
+    function saveGateKey() {
+      const val = document.getElementById("gateKeyInput").value.trim();
+      if (val) localStorage.setItem("shuyin_gate_key", val);
+      else localStorage.removeItem("shuyin_gate_key");
+      updateGateKeyUI();
+      closeModal("gateKeyModal");
+      showToast(val ? "已保存解析口令" : "已清除解析口令");
+    }
+
+    function isAudioMetaExpired(m) {
+      if (!m || !m.expires_at) return false;
+      return Math.floor(Date.now() / 1000) >= Number(m.expires_at) - 60;
+    }
+
     async function parseDouyin(url = "", awemeId = "") {
+      const dKey = `${String(url || "").trim()}|${String(awemeId || "").trim()}`.toLowerCase();
+      const nowMs = Date.now();
+      const lastMs = parseDebounceMap.get(dKey) || 0;
+      if (dKey !== "|" && nowMs - lastMs > 0 && nowMs - lastMs < 2000) {
+        throw new Error("操作太快，请 2 秒后再试");
+      }
+      parseDebounceMap.set(dKey, nowMs);
+
+      const extraHeaders = { "Content-Type": "application/json" };
+      const gateKey = getGateKey();
+      if (gateKey) extraHeaders["x-shuyin-key"] = gateKey;
       const res = await fetch(`${state.supaUrl}/functions/v1/parse-douyin`, {
         method: "POST",
-        headers: supaHeaders({ "Content-Type": "application/json" }),
+        headers: supaHeaders(extraHeaders),
         body: JSON.stringify({ url, aweme_id: awemeId })
       });
       const data = await res.json().catch(() => ({}));
@@ -3772,11 +3848,21 @@
       showToast(musicState.bgPlay ? "已开启音乐后台播放" : "已关闭音乐后台播放（收起/切出将暂停）");
     }
 
-    function openMusicPlaylist(tracks, idx) {
-      const list = (tracks || []).filter(t => t && (t.play_url || t.music_url));
+    async function openMusicPlaylist(tracks, idx) {
+      const list = (tracks || []).filter(t => t && (t.play_url || t.music_url)).slice();
       if (!list.length) return;
+      const safeIdx = Math.max(0, Math.min(idx || 0, list.length - 1));
+      if (isAudioMetaExpired(list[safeIdx])) {
+        showToast("直链已过期，正在自动刷新...");
+        try {
+          const fresh = await parseDouyin(list[safeIdx].raw_url || "", list[safeIdx].aweme_id || "");
+          list[safeIdx] = fresh;
+        } catch (e) {
+          showToast(e.message || "直链刷新失败");
+        }
+      }
       musicState.playlist = list;
-      musicState.index = Math.max(0, Math.min(idx || 0, list.length - 1));
+      musicState.index = safeIdx;
       musicState.isExpanded = true;
       musicState.lyricsFor = "";
       document.getElementById("musicQueuePanel")?.classList.remove("open");
@@ -3936,9 +4022,12 @@
       }
       box.innerHTML = `<div style="margin:auto;color:rgba(255,255,255,.55);font-size:13px">歌词加载中...</div>`;
       try {
+        const lyrHeaders = { "Content-Type": "application/json", apikey: state.supaKey };
+        const gk = getGateKey();
+        if (gk) lyrHeaders["x-shuyin-key"] = gk;
         const res = await fetch(`${state.supaUrl}/functions/v1/parse-douyin`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", apikey: state.supaKey },
+          headers: lyrHeaders,
           body: JSON.stringify({ action: "lyrics", aweme_id: track.aweme_id || track.raw_url, url: track.raw_url || "" })
         });
         const j = await res.json();
@@ -3989,8 +4078,10 @@
       const playing = audio && !audio.paused;
       if (!t) return;
       document.getElementById("musicTitleBig").textContent = t.title || "未知歌曲";
-      const sub = [t.author || "未知歌手", t.album || t.publish_time || ""].filter(Boolean).join(" · ");
+      const sub = [t.author || "未知歌手", t.album || t.publish_time || "", (!t.is_trial && Number(t.bitrate || 0) >= 320000) ? "320K" : ""].filter(Boolean).join(" · ");
       document.getElementById("musicSubBig").textContent = sub;
+      document.getElementById("musicSourceLabel").textContent = t.is_trial ? "⚠ 试听片段 · 网易云音乐" : "网易云音乐";
+      document.getElementById("musicSourceLabel").style.color = t.is_trial ? "#FFCC80" : "#9AD4B7";
       document.getElementById("musicQueueCounter").textContent = musicState.playlist.length > 1 ? `${musicState.index + 1} / ${musicState.playlist.length}` : "";
       const coverBox = document.getElementById("musicCoverBig");
       coverBox.innerHTML = t.cover_url ? `<img src="${escapeHtml(t.cover_url)}" referrerpolicy="no-referrer" />` : "♪";
@@ -4065,6 +4156,7 @@
 
     // 启动初始化
     updateUserUI();
+    updateGateKeyUI();
     initCloseToTraySetting();
     initMusicAudioEvents();
     checkVersionUpdateNotice();

@@ -1040,7 +1040,7 @@ function safeDecode(value) {
 // ============================================================
 const SHUYIN_CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-shuyin-key",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
   "Content-Type": "application/json; charset=utf-8",
 };
@@ -1058,6 +1058,64 @@ function extractShareUrl(input) {
   return m ? m[0].replace(/[，。！？、）】》)\]]+$/, "") : "";
 }
 
+const NCM_API_BASE = "https://music.163.com";
+const NCM_FALLBACK_HOSTS = [
+  "m801.music.126.net",
+  "m701.music.126.net",
+  "m802.music.126.net",
+  "m702.music.126.net",
+  "m803.music.126.net",
+  "m703.music.126.net",
+];
+const NCM_RATE_MAP = new Map();
+
+function redactSecrets(msg) {
+  return String(msg || "")
+    .replace(/MUSIC_U=[^;\s"']+/gi, "MUSIC_U=***")
+    .replace(/\b[0-9a-f]{32,}\b/gi, "***");
+}
+
+function safeEqual(a, b) {
+  const sa = String(a || "");
+  const sb = String(b || "");
+  if (!sa || !sb) return false;
+  const enc = new TextEncoder();
+  const ab = enc.encode(sa);
+  const bb = enc.encode(sb);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] || 0) ^ (bb[i] || 0);
+  }
+  return diff === 0;
+}
+
+function normalizeNcmCookie(raw) {
+  let s = String(raw || "").trim().replace(/[\r\n]+/g, " ").trim();
+  if (!s) return "";
+  if (/^cookie\s*:/i.test(s)) s = s.replace(/^cookie\s*:/i, "").trim();
+  if (!s.includes("=")) s = "MUSIC_U=" + s;
+  return s;
+}
+
+function checkNcmRateLimit(keyId) {
+  const now = Date.now();
+  const windowMs = 60_000;
+  const maxCalls = 30;
+  const bucket = (NCM_RATE_MAP.get(keyId) || []).filter((t) => now - t < windowMs);
+  if (bucket.length >= maxCalls) {
+    return false;
+  }
+  bucket.push(now);
+  NCM_RATE_MAP.set(keyId, bucket);
+  return true;
+}
+
+function isNonSongNeteasePath(rawUrl) {
+  const s = String(rawUrl || "");
+  return /(?:\/#)?\/(?:playlist|album|artist|toplist|djradio|mv|user\/home)(?:\/|\?|#|$)/i.test(s);
+}
+
 function isNeteaseInput(urlOrId) {
   const s = String(urlOrId || "");
   return /(?:music\.163\.com|163cn\.tv|\bncm_\d+\b)/i.test(s);
@@ -1067,77 +1125,247 @@ async function resolveNeteaseSongId(urlOrId) {
   const s = String(urlOrId || "").trim();
   const ncm = s.match(/\bncm_(\d+)\b/i);
   if (ncm) return ncm[1];
-  const directId = s.match(/[?&#]id=(\d{4,15})/i);
-  if (directId) return directId[1];
+  if (/^\d{5,15}$/.test(s)) return s;
+
   const url = extractShareUrl(s);
-  if (!url || !isAllowedUpstreamUrl(url)) return "";
-  let cur = url;
-  for (let i = 0; i < 4; i++) {
-    if (!isAllowedUpstreamUrl(cur)) break;
-    const m = cur.match(/[?&#]id=(\d{4,15})/i) || cur.match(/\/song\/(\d{4,15})/i);
-    if (m) return m[1];
-    try {
-      const resp = await fetch(cur, {
-        method: "GET",
-        redirect: "manual",
-        headers: { "User-Agent": SHUYIN_BILI_UA },
-      });
-      const loc = resp.headers.get("location");
-      if (!loc) break;
-      const next = loc.startsWith("http") ? loc : new URL(loc, cur).toString();
-      if (!isAllowedUpstreamUrl(next)) break;
-      cur = next;
-    } catch {
-      break;
+  if (url) {
+    if (isNonSongNeteasePath(url)) {
+      throw new Error("暂不支持解析歌单、专辑、歌手或电台链接，请发送网易云单曲链接");
     }
+    const uMatch = url.match(/[?&#]id=(\d{4,15})/i) || url.match(/\/song\/(\d{4,15})/i);
+    if (uMatch && !/163cn\.tv/i.test(url)) return uMatch[1];
+    if (!isAllowedUpstreamUrl(url)) return "";
+    let cur = url;
+    for (let i = 0; i < 4; i++) {
+      if (!isAllowedUpstreamUrl(cur)) break;
+      if (isNonSongNeteasePath(cur)) {
+        throw new Error("暂不支持解析歌单、专辑、歌手或电台链接，请发送网易云单曲链接");
+      }
+      const m = cur.match(/[?&#]id=(\d{4,15})/i) || cur.match(/\/song\/(\d{4,15})/i);
+      if (m) return m[1];
+      try {
+        const resp = await fetch(cur, {
+          method: "GET",
+          redirect: "manual",
+          headers: { "User-Agent": SHUYIN_BILI_UA },
+        });
+        const loc = resp.headers.get("location");
+        if (!loc) break;
+        const next = loc.startsWith("http") ? loc : new URL(loc, cur).toString();
+        if (!isAllowedUpstreamUrl(next)) break;
+        cur = next;
+      } catch {
+        break;
+      }
+    }
+    if (isNonSongNeteasePath(cur)) {
+      throw new Error("暂不支持解析歌单、专辑、歌手或电台链接，请发送网易云单曲链接");
+    }
+    const finalMatch = cur.match(/[?&#]id=(\d{4,15})/i) || cur.match(/\/song\/(\d{4,15})/i);
+    return finalMatch ? finalMatch[1] : "";
   }
-  const finalMatch = cur.match(/[?&#]id=(\d{4,15})/i) || cur.match(/\/song\/(\d{4,15})/i);
-  return finalMatch ? finalMatch[1] : "";
+
+  if (isNonSongNeteasePath(s)) {
+    throw new Error("暂不支持解析歌单、专辑、歌手或电台链接，请发送网易云单曲链接");
+  }
+  const directId = s.match(/[?&#]id=(\d{4,15})/i) || s.match(/\/song\/(\d{4,15})/i);
+  return directId ? directId[1] : "";
 }
 
-async function parseNeteaseMusic(urlOrId) {
-  const songId = await resolveNeteaseSongId(urlOrId);
-  if (!songId) {
-    throw new Error("未能从链接中识别到网易云歌曲 ID");
-  }
-  const ncmHeaders = {
+async function ncmGetJson(url, cookie) {
+  const headers = {
     "User-Agent": SHUYIN_BILI_UA,
     "Referer": "https://music.163.com/",
+    "Accept": "application/json, text/plain, */*",
   };
-  const detailResp = await fetch(
-    `https://music.163.com/api/song/detail/?id=${encodeURIComponent(songId)}&ids=%5B${encodeURIComponent(songId)}%5D`,
-    { headers: ncmHeaders }
-  );
-  const detailJson = await detailResp.json().catch(() => null);
+  if (cookie) headers["Cookie"] = cookie;
+  const resp = await fetch(url, { headers });
+  return resp.json().catch(() => null);
+}
+
+async function ncmProbeAudio(url) {
+  // 音频 CDN 探测绝不携带 Cookie
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "Range": "bytes=0-1",
+        "User-Agent": SHUYIN_BILI_UA,
+        "Referer": "https://music.163.com/",
+      },
+      signal: ctrl.signal,
+    });
+    await res.arrayBuffer().catch(() => null);
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    return (res.status === 200 || res.status === 206) && /audio|octet-stream|mpeg/.test(ct);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function ncmPickWorkingUrl(url) {
+  if (await ncmProbeAudio(url)) return { url, switched: false };
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { url, switched: false };
+  }
+  const origHost = parsed.hostname.toLowerCase();
+  for (const h of NCM_FALLBACK_HOSTS) {
+    if (h === origHost) continue;
+    const alt = new URL(url);
+    alt.hostname = h;
+    if (await ncmProbeAudio(alt.toString())) {
+      return { url: alt.toString(), switched: true };
+    }
+  }
+  return { url, switched: false };
+}
+
+function ncmParseUrlExpirySec(url, expiSeconds) {
+  const nowMs = Date.now();
+  try {
+    const m = new URL(url).pathname.match(/^\/(\d{14})\//);
+    if (m) {
+      const s = m[1];
+      // 网易云路径时间戳为北京时间 (UTC+8)
+      const iso = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T${s.slice(8, 10)}:${s.slice(10, 12)}:${s.slice(12, 14)}+08:00`;
+      const t = Date.parse(iso);
+      if (!Number.isNaN(t) && t > nowMs - 60_000 && t < nowMs + 3_600_000) {
+        return Math.floor(t / 1000);
+      }
+    }
+  } catch {}
+  return Math.floor((nowMs + (expiSeconds > 0 ? expiSeconds : 1200) * 1000) / 1000);
+}
+
+class NcmParseError extends Error {
+  constructor(message, reason = "unknown", innerCode = 0) {
+    super(message);
+    this.reason = reason;
+    this.innerCode = innerCode;
+  }
+}
+
+async function parseNeteaseMusic(urlOrId, gateOk = false) {
+  const songId = await resolveNeteaseSongId(urlOrId);
+  if (!songId) {
+    throw new NcmParseError("未能从链接中识别到网易云歌曲 ID", "invalid_input");
+  }
+
+  // 仅在门禁通过时读取服务端 MUSIC_U；未通过时严禁读取/携带 Cookie
+  const cookie = gateOk ? normalizeNcmCookie(Deno.env.get("MUSIC_U") || "") : "";
+  if (gateOk && cookie && !checkNcmRateLimit("gate")) {
+    throw new NcmParseError("解析频率过快，请稍后再试", "rate_limited");
+  }
+
+  const cParam = encodeURIComponent(JSON.stringify([{ id: Number(songId) }]));
+  const detailJson = await ncmGetJson(`${NCM_API_BASE}/api/v3/song/detail?c=${cParam}`, cookie);
   const song = detailJson?.songs?.[0];
+  const priv = detailJson?.privileges?.[0] || {};
   if (!song) {
-    throw new Error("未查询到该网易云歌曲信息，请确认链接有效");
+    throw new NcmParseError("未查询到该网易云歌曲信息，请确认链接有效", "not_found");
+  }
+
+  const idsParam = encodeURIComponent(JSON.stringify([Number(songId)]));
+  const playJson = await ncmGetJson(
+    `${NCM_API_BASE}/api/song/enhance/player/url?id=${encodeURIComponent(songId)}&ids=${idsParam}&br=320000&level=exhigh&encodeType=mp3`,
+    cookie
+  );
+  const outerCode = Number(playJson?.code || 0);
+  const d = playJson?.data?.[0] || {};
+  const innerCode = Number(d.code || outerCode || 0);
+
+  if (outerCode === -460 || outerCode === -462 || innerCode === -460 || innerCode === -462) {
+    throw new NcmParseError(
+      `触发网易云风控(${outerCode === -462 || innerCode === -462 ? -462 : -460})，请暂停重试并检查出口环境`,
+      "risk_control",
+      outerCode === -462 || innerCode === -462 ? -462 : -460
+    );
   }
 
   const outerUrl = `https://music.163.com/song/media/outer/url?id=${songId}.mp3`;
+  let finalPlayUrl = "";
   let backupUrls = [outerUrl];
-  try {
-    const probeResp = await fetch(outerUrl, {
-      method: "GET",
-      redirect: "manual",
-      headers: ncmHeaders,
-    });
-    const loc = probeResp.headers.get("location") || "";
-    if (loc && /\/404(?:$|\?|#)/i.test(loc)) {
-      throw new Error("该歌曲为 VIP 或版权受限曲目，暂无法通过外链直链播放");
+  let isTrial = false;
+  let expiresAt = 0;
+  let bitrate = 0;
+  let fileSize = 0;
+  let level = "";
+  let hostSwitched = false;
+
+  if (d.url) {
+    const rawHttps = toHttps(String(d.url)) || String(d.url);
+    const picked = await ncmPickWorkingUrl(rawHttps);
+    finalPlayUrl = picked.url;
+    hostSwitched = picked.switched;
+    backupUrls = [finalPlayUrl, outerUrl].filter((v, i, a) => v && a.indexOf(v) === i);
+    isTrial = Boolean(d.freeTrialInfo);
+    expiresAt = ncmParseUrlExpirySec(finalPlayUrl, Number(d.expi || 1200));
+    bitrate = Number(d.br || 0);
+    fileSize = Number(d.size || 0);
+    level = String(d.level || "");
+  } else {
+    // 无权限前先用匿名/当前 outer/url 兜底（免费歌 128K，会员歌 302 到 /404）
+    let outerOk = false;
+    try {
+      const probeHeaders = {
+        "User-Agent": SHUYIN_BILI_UA,
+        "Referer": "https://music.163.com/",
+      };
+      const probeResp = await fetch(outerUrl, {
+        method: "GET",
+        redirect: "manual",
+        headers: probeHeaders,
+      });
+      const loc = probeResp.headers.get("location") || "";
+      if (loc && /music\.126\.net/i.test(loc) && !/\/404(?:$|\?|#)/i.test(loc)) {
+        outerOk = true;
+        finalPlayUrl = outerUrl;
+        backupUrls = [outerUrl, toHttps(loc) || loc].filter((v, i, a) => v && a.indexOf(v) === i);
+      }
+    } catch {}
+
+    if (!outerOk) {
+      if (!cookie && priv.st != null && Number(priv.st) < 0) {
+        throw new NcmParseError(
+          "当前未配置有效解析口令，境外节点无法播放版权/VIP 曲目（如持有私域口令请在设置中填写）",
+          "need_login",
+          innerCode
+        );
+      }
+      if (priv.st != null && Number(priv.st) < 0) {
+        throw new NcmParseError("该歌曲在网易云暂无版权或已下架", "nocopyright", innerCode);
+      }
+      if (!cookie) {
+        throw new NcmParseError(
+          "该歌曲为 VIP 或版权受限曲目，暂无法通过匿名通道播放（若持有私域口令请在设置中填写）",
+          "need_login",
+          innerCode
+        );
+      }
+      if (Number(priv.fee) === 1) {
+        throw new NcmParseError("需要有效黑胶 VIP 或服务端登录态已失效", "need_vip", innerCode);
+      }
+      if (Number(priv.fee) === 4) {
+        throw new NcmParseError("该歌曲属于数字专辑，需单独购买", "need_album", innerCode);
+      }
+      if (Number(priv.fee) === 16 || Number(priv.fee) === 32) {
+        throw new NcmParseError("该歌曲为付费单曲，当前账号无购买记录", "need_purchase", innerCode);
+      }
+      throw new NcmParseError("当前账号无权获取该歌曲直链", "no_permission", innerCode);
     }
-    if (loc && /^https?:\/\//i.test(loc)) {
-      backupUrls.push(toHttps(loc) || loc);
-    }
-  } catch (e) {
-    if (String(e?.message || "").includes("VIP")) throw e;
   }
 
-  const artists = Array.isArray(song.artists)
-    ? song.artists.map((a) => String(a?.name || "").trim()).filter(Boolean).join(" / ")
+  const artists = Array.isArray(song.ar)
+    ? song.ar.map((a) => String(a?.name || "").trim()).filter(Boolean).join(" / ")
     : "";
-  const albumName = String(song.album?.name || "").trim();
-  const coverUrl = toHttps(String(song.album?.picUrl || "")) || "";
+  const albumName = String(song.al?.name || "").trim();
+  const coverUrl = toHttps(String(song.al?.picUrl || "")) || "";
 
   return {
     aweme_id: `ncm_${songId}`,
@@ -1153,11 +1381,18 @@ async function parseNeteaseMusic(urlOrId) {
     share_count: 0,
     cover_url: coverUrl,
     media_type: "audio",
-    play_url: outerUrl,
-    backup_play_urls: backupUrls.filter((v, i, a) => v && a.indexOf(v) === i),
+    play_url: finalPlayUrl,
+    backup_play_urls: backupUrls,
     images: [],
-    music_url: outerUrl,
-    duration_ms: Number(song.duration || 0),
+    music_url: finalPlayUrl,
+    duration_ms: Number(song.dt || 0),
+    is_trial: isTrial,
+    expires_at: expiresAt,
+    bitrate,
+    file_size: fileSize,
+    level,
+    host_switched: hostSwitched,
+    inner_code: innerCode,
     play_headers: {
       "User-Agent": SHUYIN_BILI_UA,
       "Referer": "https://music.163.com/",
@@ -1446,7 +1681,10 @@ Deno.serve(async (req) => {
     }
 
     if (isNeteaseInput(urlInput || awemeIdInput)) {
-      const ncmResult = await parseNeteaseMusic(urlInput || awemeIdInput);
+      const configuredGate = String(Deno.env.get("SHUYIN_GATE_KEY") || "").trim();
+      const providedGate = String(req.headers.get("x-shuyin-key") || "").trim();
+      const gateOk = Boolean(configuredGate) && safeEqual(providedGate, configuredGate);
+      const ncmResult = await parseNeteaseMusic(urlInput || awemeIdInput, gateOk);
       return new Response(JSON.stringify({ ok: true, data: ncmResult }), {
         status: 200,
         headers: SHUYIN_CORS,
@@ -1522,9 +1760,14 @@ Deno.serve(async (req) => {
       headers: SHUYIN_CORS,
     });
   } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : "解析异常";
+    const extra = err instanceof NcmParseError
+      ? { reason: err.reason, inner_code: err.innerCode }
+      : {};
+    const status = err instanceof NcmParseError && err.reason === "rate_limited" ? 429 : 500;
     return new Response(
-      JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "解析异常" }),
-      { status: 500, headers: SHUYIN_CORS }
+      JSON.stringify({ ok: false, error: redactSecrets(rawMsg), ...extra }),
+      { status, headers: SHUYIN_CORS }
     );
   }
 });

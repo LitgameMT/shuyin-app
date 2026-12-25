@@ -420,6 +420,26 @@ fun MusicPlayerScreen(
                 }
             }
 
+            // 试听片段显眼标注
+            if (track.isTrial) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF5A3E12).copy(alpha = 0.88f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                ) {
+                    Text(
+                        text = "⚠ 当前仅获取到试听片段，非完整歌曲",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFFFD992),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
             // 错误提示（如 VIP / 版权受限）
             if (!state.errorMessage.isNullOrBlank()) {
                 Surface(
@@ -458,6 +478,7 @@ fun MusicPlayerScreen(
                         append(track.author.ifBlank { "未知歌手" })
                         val alb = track.album.ifBlank { track.publishTime }
                         if (alb.isNotBlank()) append(" · $alb")
+                        if (!track.isTrial && track.bitrate >= 320000) append(" · 320K")
                     }
                     Text(
                         text = sub,

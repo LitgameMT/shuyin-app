@@ -11,6 +11,18 @@ data class ChangelogRelease(
 object ChangelogData {
     val releases: List<ChangelogRelease> = listOf(
         ChangelogRelease(
+            versionName = "2.2.0",
+            versionCode = 18,
+            date = "2026-12-25",
+            title = "网易云高清直链门禁、CDN 节点兜底与过期自动刷新",
+            highlights = listOf(
+                "设置抽屉新增「高级 · 解析口令」（仅存本机，不硬编码进安装包），支持私域朋友开启 320K 高清直链解析",
+                "云端接入网易云 V3 详情与播放接口，新增 authSecret CDN 节点自动切换兜底与歌单/专辑链接拦截提示",
+                "音乐直链过期（约 20 分钟）后，点播或下载时自动无感刷新最新直链；试听片段自动显眼标注「试听片段」",
+                "补齐私域用途说明与频率防抖保护，零凭据入库"
+            )
+        ),
+        ChangelogRelease(
             versionName = "2.1.0",
             versionCode = 17,
             date = "2026-12-25",

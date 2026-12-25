@@ -53,6 +53,12 @@ data class DouyinMeta(
     val images: List<String> = emptyList(),
     @SerialName("music_url") val musicUrl: String = "",
     @SerialName("duration_ms") val durationMs: Long = 0L,
+    @SerialName("is_trial") val isTrial: Boolean = false,
+    @SerialName("expires_at") val expiresAt: Long = 0L,
+    val bitrate: Int = 0,
+    @SerialName("file_size") val fileSize: Long = 0L,
+    val level: String = "",
+    @SerialName("host_switched") val hostSwitched: Boolean = false,
     @SerialName("play_headers") val playHeaders: Map<String, String> = emptyMap(),
     @SerialName("parsed_at") val parsedAt: String = ""
 ) {
@@ -60,6 +66,12 @@ data class DouyinMeta(
     val isAudio: Boolean get() = mediaType == "audio"
     val isNeteaseMusic: Boolean
         get() = isAudio || rawUrl.contains("music.163.com", ignoreCase = true) || awemeId.startsWith("ncm_")
+
+    fun isExpiredSoon(bufferSec: Long = 60L): Boolean {
+        if (expiresAt <= 0L) return false
+        val nowSec = System.currentTimeMillis() / 1000L
+        return nowSec >= (expiresAt - bufferSec)
+    }
 
     fun directMediaUrl(): String {
         if (isGallery) return images.joinToString("\n")
