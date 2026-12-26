@@ -6,11 +6,13 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.baijiu.shuyin.data.ShuyinCacheManager
+import com.baijiu.shuyin.data.ShuyinDownloadManager
 
 class ShuyinApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         ShuyinCacheManager.init(this)
+        ShuyinDownloadManager.init(this)
     }
 
     override fun newImageLoader(): ImageLoader {

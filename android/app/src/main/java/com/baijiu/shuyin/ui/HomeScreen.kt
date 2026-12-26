@@ -42,6 +42,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -50,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +70,7 @@ import com.baijiu.shuyin.data.AppUser
 import com.baijiu.shuyin.data.DouyinMeta
 import com.baijiu.shuyin.data.LocalPrefs
 import com.baijiu.shuyin.data.Room
+import com.baijiu.shuyin.data.ShuyinDownloadManager
 import com.baijiu.shuyin.data.SupabaseRepository
 import kotlinx.coroutines.launch
 
@@ -169,7 +173,19 @@ fun HomeScreen(
                         Text("快播")
                     }
                     IconButton(onClick = onOpenSettingsDrawer) {
-                        Icon(Icons.Default.Settings, contentDescription = "设置")
+                        val dlTasks by ShuyinDownloadManager.tasks.collectAsState()
+                        val activeDlCount = dlTasks.count { it.isActive }
+                        if (activeDlCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge { Text("$activeDlCount") }
+                                }
+                            ) {
+                                Icon(Icons.Default.Settings, contentDescription = "设置")
+                            }
+                        } else {
+                            Icon(Icons.Default.Settings, contentDescription = "设置")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

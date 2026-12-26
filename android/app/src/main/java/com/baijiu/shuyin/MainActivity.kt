@@ -61,6 +61,7 @@ import com.baijiu.shuyin.ui.AccountSettingsScreen
 import com.baijiu.shuyin.ui.CacheSettingsScreen
 import com.baijiu.shuyin.ui.ChangelogScreen
 import com.baijiu.shuyin.ui.ChatScreen
+import com.baijiu.shuyin.ui.DownloadsSettingsScreen
 import com.baijiu.shuyin.ui.HomeScreen
 import com.baijiu.shuyin.ui.MusicPlayerScreen
 import com.baijiu.shuyin.ui.PlayerScreen
@@ -308,6 +309,12 @@ private fun ShuyinRoot(
                     rooms = prefs.getSavedRooms()
                 },
                 onRequestLogin = { forceAuthDialogKey++ },
+                onBack = { activeSettingsPage = null }
+            )
+
+            SettingsPage.DOWNLOADS -> DownloadsSettingsScreen(
+                prefs = prefs,
+                repo = repo,
                 onBack = { activeSettingsPage = null }
             )
 

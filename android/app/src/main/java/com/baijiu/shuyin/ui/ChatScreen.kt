@@ -107,6 +107,7 @@ import com.baijiu.shuyin.data.PlayerEntry
 import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.ReplyMeta
 import com.baijiu.shuyin.data.Room
+import com.baijiu.shuyin.data.ShuyinDownloadManager
 import com.baijiu.shuyin.data.SupabaseRepository
 import com.baijiu.shuyin.player.ShuyinMusicController
 import kotlinx.coroutines.delay
@@ -452,17 +453,13 @@ fun ChatScreen(
                                     onSaveMedia = {
                                         val meta = msg.douyinMeta
                                         if (meta != null) {
-                                            val startTip = if (meta.isAudio) "开始下载 MP3 到 Music/Shuyin..." else "开始下载保存到相册..."
-                                            Toast.makeText(context, startTip, Toast.LENGTH_SHORT).show()
-                                            scope.launch {
-                                                repo.downloadDouyinMediaToGallery(context, meta)
-                                                    .onSuccess { res ->
-                                                        Toast.makeText(context, res.summary, Toast.LENGTH_LONG).show()
-                                                    }
-                                                    .onFailure {
-                                                        Toast.makeText(context, it.message ?: "下载失败", Toast.LENGTH_LONG).show()
-                                                    }
+                                            ShuyinDownloadManager.enqueue(context, repo, meta)
+                                            val startTip = if (meta.isAudio) {
+                                                "已加入音乐下载队列（设置 → 下载管理查看进度）"
+                                            } else {
+                                                "已加入下载队列（设置 → 下载管理查看进度）"
                                             }
+                                            Toast.makeText(context, startTip, Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     onToggleEssence = {

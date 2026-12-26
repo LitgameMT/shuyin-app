@@ -129,6 +129,7 @@ import com.baijiu.shuyin.data.PlayerEntry
 import com.baijiu.shuyin.data.PlayerPlaylist
 import com.baijiu.shuyin.data.ReplyMeta
 import com.baijiu.shuyin.data.ShuyinCacheManager
+import com.baijiu.shuyin.data.ShuyinDownloadManager
 import com.baijiu.shuyin.data.SupabaseRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -244,19 +245,8 @@ fun PlayerScreen(
                     onToggleBackgroundPlay = { backgroundPlay = it },
                     onSaveMedia = {
                         menuTargetPage = null
-                        Toast.makeText(context, "开始下载保存到相册...", Toast.LENGTH_SHORT).show()
-                        scope.launch {
-                            repo.downloadDouyinMediaToGallery(context, targetMeta)
-                                .onSuccess { res ->
-                                    if (res.refreshedMeta != null) {
-                                        entries[targetIdx] = entries[targetIdx].copy(meta = res.refreshedMeta)
-                                    }
-                                    Toast.makeText(context, res.summary, Toast.LENGTH_LONG).show()
-                                }
-                                .onFailure {
-                                    Toast.makeText(context, it.message ?: "下载失败", Toast.LENGTH_LONG).show()
-                                }
-                        }
+                        ShuyinDownloadManager.enqueue(context, repo, targetMeta)
+                        Toast.makeText(context, "已加入下载队列（设置 → 下载管理查看进度）", Toast.LENGTH_SHORT).show()
                     },
                     onRefreshUrl = {
                         menuTargetPage = null
@@ -1644,16 +1634,8 @@ private fun GalleryPlayerPage(
                     )
                     BiliActionIcon(Icons.Default.Star, formatCount(meta.collectCount)) {}
                     BiliActionIcon(Icons.Default.Download, "保存") {
-                        Toast.makeText(context, "开始保存图集到相册...", Toast.LENGTH_SHORT).show()
-                        scope.launch {
-                            repo.downloadDouyinMediaToGallery(context, meta)
-                                .onSuccess { res ->
-                                    Toast.makeText(context, res.summary, Toast.LENGTH_LONG).show()
-                                }
-                                .onFailure {
-                                    Toast.makeText(context, it.message ?: "保存失败", Toast.LENGTH_LONG).show()
-                                }
-                        }
+                        ShuyinDownloadManager.enqueue(context, repo, meta)
+                        Toast.makeText(context, "已加入下载队列（设置 → 下载管理查看进度）", Toast.LENGTH_SHORT).show()
                     }
                 }
             }

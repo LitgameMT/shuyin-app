@@ -123,4 +123,96 @@ class LocalPrefs(context: Context) {
     fun setMusicGateKey(key: String) {
         prefs.edit().putString("music_gate_key", key.trim()).apply()
     }
+
+    // ---- 视频 / 音频下载目录设置 ----
+
+    fun getVideoDownloadMode(): String = prefs.getString("video_dl_mode", "preset") ?: "preset"
+
+    fun getVideoDownloadRelativePath(): String =
+        prefs.getString("video_dl_rel_path", DEFAULT_VIDEO_DIR)?.trim()?.trim('/')?.ifBlank { DEFAULT_VIDEO_DIR }
+            ?: DEFAULT_VIDEO_DIR
+
+    fun getVideoDownloadTreeUri(): String = prefs.getString("video_dl_tree_uri", "")?.trim().orEmpty()
+
+    fun setVideoDownloadPreset(relativePath: String) {
+        val clean = relativePath.trim().trim('/').ifBlank { DEFAULT_VIDEO_DIR }
+        prefs.edit()
+            .putString("video_dl_mode", "preset")
+            .putString("video_dl_rel_path", clean)
+            .remove("video_dl_tree_uri")
+            .apply()
+    }
+
+    fun setVideoDownloadTreeUri(uriString: String) {
+        prefs.edit()
+            .putString("video_dl_mode", "saf")
+            .putString("video_dl_tree_uri", uriString.trim())
+            .apply()
+    }
+
+    fun getVideoDownloadDisplayPath(): String {
+        val tree = getVideoDownloadTreeUri()
+        if (getVideoDownloadMode() == "saf" && tree.isNotBlank()) {
+            return formatSafTreeDisplay(tree)
+        }
+        return getVideoDownloadRelativePath()
+    }
+
+    fun getAudioDownloadMode(): String = prefs.getString("audio_dl_mode", "preset") ?: "preset"
+
+    fun getAudioDownloadRelativePath(): String =
+        prefs.getString("audio_dl_rel_path", DEFAULT_AUDIO_DIR)?.trim()?.trim('/')?.ifBlank { DEFAULT_AUDIO_DIR }
+            ?: DEFAULT_AUDIO_DIR
+
+    fun getAudioDownloadTreeUri(): String = prefs.getString("audio_dl_tree_uri", "")?.trim().orEmpty()
+
+    fun setAudioDownloadPreset(relativePath: String) {
+        val clean = relativePath.trim().trim('/').ifBlank { DEFAULT_AUDIO_DIR }
+        prefs.edit()
+            .putString("audio_dl_mode", "preset")
+            .putString("audio_dl_rel_path", clean)
+            .remove("audio_dl_tree_uri")
+            .apply()
+    }
+
+    fun setAudioDownloadTreeUri(uriString: String) {
+        prefs.edit()
+            .putString("audio_dl_mode", "saf")
+            .putString("audio_dl_tree_uri", uriString.trim())
+            .apply()
+    }
+
+    fun getAudioDownloadDisplayPath(): String {
+        val tree = getAudioDownloadTreeUri()
+        if (getAudioDownloadMode() == "saf" && tree.isNotBlank()) {
+            return formatSafTreeDisplay(tree)
+        }
+        return getAudioDownloadRelativePath()
+    }
+
+    companion object {
+        const val DEFAULT_VIDEO_DIR = "Movies/Shuyin"
+        const val DEFAULT_AUDIO_DIR = "Music/Shuyin"
+
+        fun formatSafTreeDisplay(uriString: String): String {
+            return runCatching {
+                val decoded = java.net.URLDecoder.decode(uriString, "UTF-8")
+                val marker = "/tree/"
+                val idx = decoded.indexOf(marker)
+                if (idx >= 0) {
+                    val docId = decoded.substring(idx + marker.length)
+                    when {
+                        docId.startsWith("primary:") -> "内部存储/" + docId.removePrefix("primary:")
+                        docId.contains(":") -> {
+                            val parts = docId.split(":", limit = 2)
+                            "存储卡(${parts[0]})/" + parts[1]
+                        }
+                        else -> docId
+                    }
+                } else {
+                    decoded
+                }
+            }.getOrDefault(uriString)
+        }
+    }
 }

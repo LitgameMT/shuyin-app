@@ -95,6 +95,7 @@ import coil.request.ImageRequest
 import com.baijiu.shuyin.data.DouyinMeta
 import com.baijiu.shuyin.data.LrcParser
 import com.baijiu.shuyin.data.LyricLine
+import com.baijiu.shuyin.data.ShuyinDownloadManager
 import com.baijiu.shuyin.data.SupabaseRepository
 import com.baijiu.shuyin.player.MusicPlayMode
 import com.baijiu.shuyin.player.ShuyinMusicController
@@ -186,19 +187,8 @@ fun MusicPlayerScreen(
     }
 
     fun downloadTrack() {
-        if (isDownloading) return
-        isDownloading = true
-        Toast.makeText(context, "开始下载 MP3...", Toast.LENGTH_SHORT).show()
-        scope.launch {
-            repo.downloadDouyinMediaToGallery(context, track)
-                .onSuccess { res ->
-                    Toast.makeText(context, res.summary, Toast.LENGTH_LONG).show()
-                }
-                .onFailure {
-                    Toast.makeText(context, it.message ?: "下载失败", Toast.LENGTH_LONG).show()
-                }
-            isDownloading = false
-        }
+        ShuyinDownloadManager.enqueue(context, repo, track)
+        Toast.makeText(context, "已加入下载队列（设置 → 下载管理查看进度）", Toast.LENGTH_SHORT).show()
     }
 
     Box(

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.NewReleases
@@ -104,12 +105,14 @@ import com.baijiu.shuyin.data.ChangelogData
 import com.baijiu.shuyin.data.ChangelogRelease
 import com.baijiu.shuyin.data.LocalPrefs
 import com.baijiu.shuyin.data.ShuyinCacheManager
+import com.baijiu.shuyin.data.ShuyinDownloadManager
 import com.baijiu.shuyin.data.SupabaseRepository
 import kotlinx.coroutines.launch
 import java.io.File
 
 enum class SettingsPage {
     ACCOUNT,
+    DOWNLOADS,
     CHANGELOG,
     CACHE
 }
@@ -265,6 +268,30 @@ fun SettingsDrawerOverlay(
                                 onClick = {
                                     onDismiss()
                                     onSelectPage(SettingsPage.CHANGELOG)
+                                }
+                            )
+                            HorizontalDivider(
+                                color = Color(0xFFF0F2F0),
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            val dlTasks by ShuyinDownloadManager.tasks.collectAsState()
+                            val activeDl = dlTasks.filter { it.isActive }
+                            val firstActive = activeDl.firstOrNull { it.progress >= 0f }
+                            val dlTrailing = when {
+                                activeDl.isNotEmpty() && firstActive != null ->
+                                    "下载中 ${activeDl.size} · ${(firstActive.progress * 100).toInt()}%"
+                                activeDl.isNotEmpty() -> "下载中 ${activeDl.size}"
+                                dlTasks.isNotEmpty() -> "共 ${dlTasks.size} 项"
+                                else -> "路径与队列"
+                            }
+                            DrawerMenuItem(
+                                icon = Icons.Default.Download,
+                                title = "下载管理",
+                                trailingText = dlTrailing,
+                                highlightTrailing = activeDl.isNotEmpty(),
+                                onClick = {
+                                    onDismiss()
+                                    onSelectPage(SettingsPage.DOWNLOADS)
                                 }
                             )
                             HorizontalDivider(

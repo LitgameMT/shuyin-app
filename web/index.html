@@ -1286,6 +1286,89 @@
     .music-mini-sub { font-size: 11px; color: rgba(255,255,255,0.62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .music-mini-prog { height: 2px; background: rgba(255,255,255,0.14); width: 100%; }
     .music-mini-prog-fill { height: 100%; background: #8CC4A8; width: 0%; }
+
+    /* 下载管理与队列样式 */
+    .dl-badge-btn { position: relative; }
+    .dl-badge-dot {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: #C62828;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 16px;
+      text-align: center;
+      display: none;
+    }
+    .dl-badge-dot.show { display: inline-block; }
+    .dl-path-box {
+      background: var(--surface-alt);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .dl-path-text {
+      font-size: 12px;
+      color: var(--text);
+      word-break: break-all;
+      background: #fff;
+      border: 1px solid rgba(45,90,76,.12);
+      border-radius: 8px;
+      padding: 7px 9px;
+      font-family: Consolas, "Microsoft YaHei", monospace;
+    }
+    .dl-path-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .dl-mini-btn {
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(45,90,76,.22);
+      background: #fff;
+      color: var(--primary);
+      cursor: pointer;
+    }
+    .dl-mini-btn:hover { background: #E7F3EE; }
+    .dl-mini-btn.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .dl-mini-btn.primary:hover { opacity: .92; }
+    .dl-filter-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0 8px; }
+    .dl-tab {
+      font-size: 11.5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(0,0,0,.1);
+      background: #fff;
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+    .dl-tab.active { background: #E7F3EE; color: var(--primary); border-color: rgba(45,90,76,.35); font-weight: 600; }
+    .dl-queue-list { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; padding-right: 2px; }
+    .dl-task-card {
+      background: var(--surface-alt);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dl-task-head { display: flex; align-items: center; gap: 8px; }
+    .dl-task-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dl-status-pill { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 6px; flex-shrink: 0; }
+    .dl-status-pill.active { background: rgba(45,90,76,.14); color: var(--primary); }
+    .dl-status-pill.success { background: rgba(34,139,86,.14); color: #1E6B45; }
+    .dl-status-pill.error { background: rgba(198,40,40,.14); color: #C62828; }
+    .dl-status-pill.cancelled { background: rgba(0,0,0,.08); color: var(--text-muted); }
+    .dl-prog-track { height: 5px; background: #DCE5E0; border-radius: 999px; overflow: hidden; position: relative; }
+    .dl-prog-fill { height: 100%; background: var(--primary); border-radius: 999px; transition: width .18s linear; }
+    .dl-prog-fill.indet { width: 38%; position: absolute; animation: dlSlide 1.1s infinite ease-in-out; }
+    @keyframes dlSlide { 0% { left: -40%; } 100% { left: 100%; } }
+    .dl-task-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-muted); }
   </style>
 </head>
 <body>
@@ -1302,7 +1385,7 @@
       <div class="header-actions">
         <button class="icon-btn" title="同步频道" onclick="syncRooms()">刷新</button>
         <button class="icon-btn" title="链接快播" onclick="openQuickPlay()">快播</button>
-        <button class="icon-btn" title="账号与设置" onclick="openSettings()">设置</button>
+        <button class="icon-btn dl-badge-btn" title="账号与设置" onclick="openSettings()">设置<span class="dl-badge-dot" id="settingsDlBadge">0</span></button>
       </div>
     </div>
 
@@ -1435,7 +1518,7 @@
     <div class="drawer-panel">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px">
         <span style="background:#fff;padding:7px 14px;border-radius:20px;font-weight:600;font-size:14px">⚙ 设置</span>
-        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v2.0.0</span>
+        <span style="background:#fff;padding:6px 12px;border-radius:20px;font-size:12px;color:var(--primary);font-weight:600" id="drawerVerBadge">v2.3.0</span>
       </div>
       <div class="drawer-card">
         <button class="drawer-item" onclick="closeSettingsDrawer(); openAccountSettings()">
@@ -1466,9 +1549,13 @@
         </div>
       </div>
       <div class="drawer-card">
+        <button class="drawer-item" onclick="closeSettingsDrawer(); openDownloadsModal()">
+          <span>⬇ 下载管理</span>
+          <span class="drawer-item-sub" id="drawerDownloadsSub">路径与队列 ›</span>
+        </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); openChangelogModal()">
           <span>📜 更新日志</span>
-          <span class="drawer-item-sub">v2.2.0 ›</span>
+          <span class="drawer-item-sub">v2.3.0 ›</span>
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); openCacheModal()">
           <span>🧹 缓存设置</span>
@@ -1476,7 +1563,7 @@
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); checkAppUpdate(true)">
           <span>🔄 检查更新</span>
-          <span class="drawer-item-sub" id="drawerUpdateSub">v2.2.0 ›</span>
+          <span class="drawer-item-sub" id="drawerUpdateSub">v2.3.0 ›</span>
         </button>
         <button class="drawer-item" onclick="closeSettingsDrawer(); openGateKeyModal()">
           <span>🔑 解析口令</span>
@@ -1545,6 +1632,48 @@
       <div id="changelogList" style="overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding-right:4px"></div>
       <div class="modal-actions">
         <button class="btn-primary" onclick="closeModal('changelogModal')">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 下载管理弹窗（下载地址设置 + 下载队列 + 进度 + 打开文件夹） -->
+  <div class="modal-backdrop" id="downloadsModal" onclick="if(event.target===this) closeModal('downloadsModal')">
+    <div class="modal-card" style="width:560px;max-width:94vw;max-height:86vh;display:flex;flex-direction:column">
+      <div class="modal-title" style="display:flex;justify-content:space-between;align-items:center">
+        <span>下载管理</span>
+        <span id="dlHostModeTag" style="font-size:11px;font-weight:500;color:var(--primary);background:#E7F3EE;padding:3px 8px;border-radius:999px">Windows 桌面原生下载</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="dl-path-box">
+          <div style="font-size:12px;font-weight:600;color:var(--text)">🎬 视频下载位置</div>
+          <div class="dl-path-text" id="dlVideoPathText">默认：下载\Shuyin</div>
+          <div class="dl-path-actions">
+            <button class="dl-mini-btn primary" onclick="pickDownloadFolder('video')">更改位置</button>
+            <button class="dl-mini-btn" onclick="openDownloadFolder('video')">打开文件夹</button>
+            <button class="dl-mini-btn" onclick="resetDownloadFolder('video')">恢复默认</button>
+          </div>
+        </div>
+        <div class="dl-path-box">
+          <div style="font-size:12px;font-weight:600;color:var(--text)">🎵 音频下载位置</div>
+          <div class="dl-path-text" id="dlAudioPathText">默认：下载\Shuyin</div>
+          <div class="dl-path-actions">
+            <button class="dl-mini-btn primary" onclick="pickDownloadFolder('audio')">更改位置</button>
+            <button class="dl-mini-btn" onclick="openDownloadFolder('audio')">打开文件夹</button>
+            <button class="dl-mini-btn" onclick="resetDownloadFolder('audio')">恢复默认</button>
+          </div>
+        </div>
+      </div>
+      <div class="dl-filter-row">
+        <div style="display:flex;gap:6px">
+          <button class="dl-tab active" data-dl-filter="all" onclick="setDownloadFilter('all')">全部</button>
+          <button class="dl-tab" data-dl-filter="active" onclick="setDownloadFilter('active')">进行中</button>
+          <button class="dl-tab" data-dl-filter="success" onclick="setDownloadFilter('success')">已完成</button>
+        </div>
+        <button class="dl-mini-btn" onclick="clearCompletedDownloads()">清空已完成</button>
+      </div>
+      <div class="dl-queue-list" id="dlQueueList"></div>
+      <div class="modal-actions" style="margin-top:12px">
+        <button class="btn-primary" onclick="closeModal('downloadsModal')">关闭</button>
       </div>
     </div>
   </div>
@@ -1782,9 +1911,17 @@
   <script>
     const DEFAULT_SUPABASE_URL = "https://hfolpjufjrbhscckbhsk.supabase.co";
     const DEFAULT_SUPABASE_KEY = "sb_publishable_VJkaQUOtlZ7zlOw7suvRgQ_lvc2RcUa";
-    const APP_VERSION = "2.2.0";
-    const APP_VERSION_CODE = 18;
+    const APP_VERSION = "2.3.0";
+    const APP_VERSION_CODE = 19;
     const CHANGELOG_RELEASES = [
+      {
+        version: "2.3.0", date: "2026-12-26", title: "自定义下载路径、下载队列与进度条、电脑端一键打开文件夹",
+        highlights: [
+          "设置中新增「下载管理」，支持分别设置视频与音频的下载保存位置（Windows 原生文件夹选择 + 一键恢复默认）",
+          "全新下载队列：支持多任务排队并发与实时进度条、已下载大小、下载速度显示，支持取消、重试与清空已完成记录",
+          "电脑版「鼠音电脑版.exe」支持在应用内直接打开视频/音频下载所在文件夹，完成记录可在资源管理器中高亮定位文件"
+        ]
+      },
       {
         version: "2.2.0", date: "2026-12-25", title: "网易云高清直链门禁、CDN 节点兜底与过期自动刷新",
         highlights: [
@@ -3122,6 +3259,7 @@
           <div style="display:flex;align-items:center;gap:8px">
             ${m.music_url ? `<audio src="${escapeHtml(m.music_url)}" controls autoplay loop style="height:30px"></audio>` : ""}
             <button class="speed-btn" onclick="downloadMediaMeta(state.playerMeta)">保存图集</button>
+            <button class="speed-btn" onclick="openDownloadFolder('video')">打开文件夹</button>
           </div>
         `;
       } else {
@@ -3180,6 +3318,8 @@
                       <div class="bp-tools-grid">
                         <button class="bp-tool-btn" onclick="togglePiP()">画中画</button>
                         <button class="bp-tool-btn" onclick="downloadCurrentVideo()">下载视频</button>
+                        <button class="bp-tool-btn" onclick="openDownloadFolder('video')">打开文件夹</button>
+                        <button class="bp-tool-btn" onclick="openDownloadsModal()">下载队列</button>
                         <button class="bp-tool-btn" onclick="refreshCurrentPlayerUrl()">刷新直链</button>
                         <button class="bp-tool-btn" onclick="copyDirectMediaLink(state.playerMeta)">复制直链</button>
                       </div>
@@ -3288,34 +3428,351 @@
       } catch (e) { showToast("画中画启动失败"); }
     }
 
+    const DL_HISTORY_KEY = "shuyin_dl_history_v1";
+    const downloadSettings = {
+      videoDir: localStorage.getItem("shuyin_video_dl_dir") || "默认：下载\\Shuyin",
+      audioDir: localStorage.getItem("shuyin_audio_dl_dir") || "默认：下载\\Shuyin",
+      defaultDir: "下载\\Shuyin"
+    };
+    let downloadQueue = loadDownloadHistory();
+    let downloadFilter = "all";
     const nativeDownloadTasks = {};
+
+    function loadDownloadHistory() {
+      try {
+        const raw = localStorage.getItem(DL_HISTORY_KEY);
+        const list = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(list)) return [];
+        return list.map(t => {
+          if (t && (t.status === "queued" || t.status === "downloading")) {
+            return { ...t, status: "cancelled", speedBytesPerSec: 0, message: "应用已重启，可点击重试" };
+          }
+          return t;
+        }).slice(0, 60);
+      } catch {
+        return [];
+      }
+    }
+
+    function saveDownloadHistory() {
+      try {
+        const lite = downloadQueue.slice(0, 60).map(t => ({
+          taskId: t.taskId,
+          title: t.title,
+          author: t.author || "",
+          mediaType: t.mediaType,
+          status: t.status,
+          progress: t.progress,
+          downloadedBytes: t.downloadedBytes,
+          totalBytes: t.totalBytes,
+          speedBytesPerSec: 0,
+          savedPath: t.savedPath || "",
+          savedDir: t.savedDir || "",
+          message: t.message || "",
+          createdAt: t.createdAt || Date.now(),
+          meta: t.meta || null
+        }));
+        localStorage.setItem(DL_HISTORY_KEY, JSON.stringify(lite));
+      } catch {}
+    }
+
+    function syncDownloadSettingsUI() {
+      const vEl = document.getElementById("dlVideoPathText");
+      const aEl = document.getElementById("dlAudioPathText");
+      const tag = document.getElementById("dlHostModeTag");
+      if (vEl) vEl.textContent = downloadSettings.videoDir || "默认：下载\\Shuyin";
+      if (aEl) aEl.textContent = downloadSettings.audioDir || "默认：下载\\Shuyin";
+      if (tag) {
+        tag.textContent = isNativeDesktopHost() ? "Windows 桌面原生下载" : "浏览器模式（桌面版支持自定义目录）";
+      }
+    }
+
+    window.onNativeDownloadSettings = function(cfg) {
+      if (!cfg) return;
+      if (cfg.videoDir) {
+        downloadSettings.videoDir = cfg.videoDir;
+        try { localStorage.setItem("shuyin_video_dl_dir", cfg.videoDir); } catch {}
+      }
+      if (cfg.audioDir) {
+        downloadSettings.audioDir = cfg.audioDir;
+        try { localStorage.setItem("shuyin_audio_dl_dir", cfg.audioDir); } catch {}
+      }
+      if (cfg.defaultDir) downloadSettings.defaultDir = cfg.defaultDir;
+      syncDownloadSettingsUI();
+    };
+
+    function requestDownloadSettingsFromHost() {
+      if (isNativeDesktopHost()) {
+        try {
+          window.chrome.webview.postMessage(JSON.stringify({ type: "getDownloadSettings" }));
+        } catch {}
+      }
+    }
+
+    function pickDownloadFolder(target) {
+      if (!isNativeDesktopHost()) {
+        showToast("自定义下载目录需通过 Windows「鼠音电脑版.exe」运行");
+        return;
+      }
+      try {
+        window.chrome.webview.postMessage(JSON.stringify({ type: "pickDownloadDir", target: target === "audio" ? "audio" : "video" }));
+      } catch {}
+    }
+
+    function resetDownloadFolder(target) {
+      if (!isNativeDesktopHost()) {
+        showToast("恢复默认目录需通过 Windows「鼠音电脑版.exe」运行");
+        return;
+      }
+      try {
+        window.chrome.webview.postMessage(JSON.stringify({ type: "resetDownloadDir", target: target === "audio" ? "audio" : "video" }));
+        showToast(target === "audio" ? "已恢复音频默认下载位置" : "已恢复视频默认下载位置");
+      } catch {}
+    }
+
+    function openDownloadFolder(target, specificPath) {
+      if (!isNativeDesktopHost()) {
+        showToast("打开本地文件夹需通过 Windows「鼠音电脑版.exe」运行");
+        return;
+      }
+      try {
+        window.chrome.webview.postMessage(JSON.stringify({
+          type: "openDownloadDir",
+          target: target === "audio" ? "audio" : "video",
+          path: specificPath || ""
+        }));
+      } catch {}
+    }
+
+    function updateDownloadBadges() {
+      const active = downloadQueue.filter(t => t.status === "queued" || t.status === "downloading");
+      const badge = document.getElementById("settingsDlBadge");
+      if (badge) {
+        if (active.length > 0) {
+          badge.textContent = String(active.length);
+          badge.classList.add("show");
+        } else {
+          badge.classList.remove("show");
+        }
+      }
+      const sub = document.getElementById("drawerDownloadsSub");
+      if (sub) {
+        const firstDet = active.find(t => t.progress >= 0);
+        if (active.length > 0 && firstDet) {
+          sub.textContent = `下载中 ${active.length} · ${Math.round(firstDet.progress * 100)}% ›`;
+          sub.style.color = "var(--primary)";
+          sub.style.fontWeight = "600";
+        } else if (active.length > 0) {
+          sub.textContent = `下载中 ${active.length} ›`;
+          sub.style.color = "var(--primary)";
+          sub.style.fontWeight = "600";
+        } else if (downloadQueue.length > 0) {
+          sub.textContent = `共 ${downloadQueue.length} 项 ›`;
+          sub.style.color = "";
+          sub.style.fontWeight = "";
+        } else {
+          sub.textContent = "路径与队列 ›";
+          sub.style.color = "";
+          sub.style.fontWeight = "";
+        }
+      }
+    }
+
+    function setDownloadFilter(f) {
+      downloadFilter = f;
+      document.querySelectorAll(".dl-tab").forEach(btn => {
+        btn.classList.toggle("active", btn.getAttribute("data-dl-filter") === f);
+      });
+      renderDownloadQueue();
+    }
+
+    function formatDlSpeed(bps) {
+      const n = Number(bps || 0);
+      if (n <= 0) return "";
+      return `${formatBytes(n)}/s`;
+    }
+
+    function renderDownloadQueue() {
+      const box = document.getElementById("dlQueueList");
+      if (!box) return;
+      const list = downloadQueue.filter(t => {
+        if (downloadFilter === "active") return t.status === "queued" || t.status === "downloading";
+        if (downloadFilter === "success") return t.status === "success";
+        return true;
+      });
+      if (!list.length) {
+        box.innerHTML = `<div style="text-align:center;color:var(--text-muted);font-size:12.5px;padding:28px 0">${
+          downloadFilter === "active" ? "当前没有正在下载的任务" :
+          downloadFilter === "success" ? "还没有已完成的下载记录" :
+          "下载队列为空，下载视频或音乐后会在这里显示进度"
+        }</div>`;
+        return;
+      }
+      box.innerHTML = list.map(t => {
+        const icon = t.mediaType === "audio" ? "🎵" : (t.mediaType === "gallery" ? "🖼" : "🎬");
+        const isActive = t.status === "queued" || t.status === "downloading";
+        const pct = t.progress >= 0 ? Math.round(Math.min(1, t.progress) * 100) : -1;
+        let pillCls = t.status === "success" ? "success" : (t.status === "error" ? "error" : (t.status === "cancelled" ? "cancelled" : "active"));
+        let pillText = t.status === "queued" ? "排队中" :
+          t.status === "downloading" ? (pct >= 0 ? `${pct}%` : "下载中") :
+          t.status === "success" ? "已完成" :
+          t.status === "error" ? "失败" : "已取消";
+        const progWidth = t.progress >= 0 ? `${Math.min(100, Math.round(t.progress * 100))}%` : "38%";
+        const metricText = t.status === "queued" ? "等待前序任务完成..." :
+          (t.mediaType === "gallery" && t.totalBytes > 0 ? `第 ${t.downloadedBytes} / ${t.totalBytes} 张` :
+          (t.totalBytes > 0 ? `${formatBytes(t.downloadedBytes)} / ${formatBytes(t.totalBytes)}` : formatBytes(t.downloadedBytes || 0)));
+        const spd = formatDlSpeed(t.speedBytesPerSec);
+        const safeId = escapeHtml(t.taskId);
+        const folderTarget = t.mediaType === "audio" ? "audio" : "video";
+        return `
+          <div class="dl-task-card">
+            <div class="dl-task-head">
+              <span style="font-size:16px">${icon}</span>
+              <div class="dl-task-title" title="${escapeHtml(t.title || "")}">${escapeHtml(t.title || "未命名媒体")}</div>
+              <span class="dl-status-pill ${pillCls}">${pillText}</span>
+            </div>
+            ${isActive ? `
+              <div class="dl-prog-track"><div class="dl-prog-fill ${t.status === "downloading" && t.progress < 0 ? "indet" : ""}" style="width:${progWidth}"></div></div>
+              <div class="dl-task-meta">
+                <span>${escapeHtml(metricText)}${spd ? " · " + escapeHtml(spd) : ""}</span>
+                <button class="dl-mini-btn" style="padding:2px 8px;font-size:11px" onclick="cancelDownloadTask('${safeId}')">取消</button>
+              </div>
+            ` : `
+              <div class="dl-task-meta">
+                <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${t.status === "error" ? "#C62828" : "var(--text-muted)"}" title="${escapeHtml(t.savedPath || t.message || "")}">
+                  ${escapeHtml(t.status === "success" ? (t.savedPath || t.message || "已保存") : (t.message || "下载未完成"))}
+                </span>
+                <div style="display:flex;gap:5px;flex-shrink:0">
+                  ${t.status === "success" && isNativeDesktopHost() ? `<button class="dl-mini-btn" style="padding:2px 8px;font-size:11px" onclick="openTaskFolder('${safeId}','${folderTarget}')">打开所在文件夹</button>` : ""}
+                  ${t.status !== "success" && t.meta ? `<button class="dl-mini-btn" style="padding:2px 8px;font-size:11px" onclick="retryDownloadTask('${safeId}')">重试</button>` : ""}
+                  <button class="dl-mini-btn" style="padding:2px 8px;font-size:11px;color:var(--text-muted)" onclick="removeDownloadTask('${safeId}')">移除</button>
+                </div>
+              </div>
+            `}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function openDownloadsModal() {
+      requestDownloadSettingsFromHost();
+      syncDownloadSettingsUI();
+      renderDownloadQueue();
+      openModal("downloadsModal");
+    }
+
+    function openTaskFolder(taskId, fallbackTarget) {
+      const t = downloadQueue.find(x => x.taskId === taskId);
+      openDownloadFolder(fallbackTarget, (t && (t.savedPath || t.savedDir)) || "");
+    }
+
+    function cancelDownloadTask(taskId) {
+      if (isNativeDesktopHost()) {
+        try {
+          window.chrome.webview.postMessage(JSON.stringify({ type: "cancelDownload", taskId }));
+        } catch {}
+      }
+      const idx = downloadQueue.findIndex(x => x.taskId === taskId);
+      if (idx >= 0) {
+        downloadQueue[idx].status = "cancelled";
+        downloadQueue[idx].speedBytesPerSec = 0;
+        downloadQueue[idx].message = "已取消";
+        saveDownloadHistory();
+        updateDownloadBadges();
+        renderDownloadQueue();
+      }
+    }
+
+    function retryDownloadTask(taskId) {
+      const t = downloadQueue.find(x => x.taskId === taskId);
+      if (!t || !t.meta) return;
+      downloadQueue = downloadQueue.filter(x => x.taskId !== taskId);
+      saveDownloadHistory();
+      startNativeDownload(t.meta, false);
+      renderDownloadQueue();
+    }
+
+    function removeDownloadTask(taskId) {
+      downloadQueue = downloadQueue.filter(x => x.taskId !== taskId);
+      saveDownloadHistory();
+      updateDownloadBadges();
+      renderDownloadQueue();
+    }
+
+    function clearCompletedDownloads() {
+      downloadQueue = downloadQueue.filter(x => x.status !== "success");
+      saveDownloadHistory();
+      updateDownloadBadges();
+      renderDownloadQueue();
+      showToast("已清空已完成记录");
+    }
 
     window.onNativeDownloadEvent = async function(ev) {
       if (!ev || !ev.taskId) return;
-      const task = nativeDownloadTasks[ev.taskId];
-      if (!task) return;
-      if (ev.status === "expired" && !task.retried && (task.meta.raw_url || task.meta.aweme_id)) {
+      const taskCtx = nativeDownloadTasks[ev.taskId];
+      let item = downloadQueue.find(x => x.taskId === ev.taskId);
+
+      if (ev.status === "expired" && taskCtx && !taskCtx.retried && (taskCtx.meta.raw_url || taskCtx.meta.aweme_id)) {
         delete nativeDownloadTasks[ev.taskId];
+        if (item) {
+          item.message = "直链已过期，正在自动刷新...";
+          item.status = "downloading";
+          renderDownloadQueue();
+        }
         showToast("直链已过期，正在自动刷新并重新下载...");
         try {
-          const fresh = await parseDouyin(task.meta.raw_url || "", task.meta.aweme_id || "");
+          const fresh = await parseDouyin(taskCtx.meta.raw_url || "", taskCtx.meta.aweme_id || "");
           if (state.playerMeta && (state.playerMeta.aweme_id === fresh.aweme_id || state.playerMeta.raw_url === fresh.raw_url)) {
             state.playerMeta = fresh;
           }
+          downloadQueue = downloadQueue.filter(x => x.taskId !== ev.taskId);
           startNativeDownload(fresh, true);
         } catch (e) {
+          if (item) {
+            item.status = "error";
+            item.speedBytesPerSec = 0;
+            item.message = e.message || "刷新直链失败";
+            saveDownloadHistory();
+            updateDownloadBadges();
+            renderDownloadQueue();
+          }
           showToast(e.message || "刷新直链失败");
         }
         return;
       }
-      delete nativeDownloadTasks[ev.taskId];
-      showToast(ev.message || (ev.status === "success" ? "已保存到 下载\\Shuyin" : "下载失败"));
+
+      if (item) {
+        item.status = ev.status || item.status;
+        if (typeof ev.progress === "number") item.progress = ev.progress;
+        if (typeof ev.downloadedBytes === "number") item.downloadedBytes = ev.downloadedBytes;
+        if (typeof ev.totalBytes === "number") item.totalBytes = ev.totalBytes;
+        if (typeof ev.speedBytesPerSec === "number") item.speedBytesPerSec = ev.speedBytesPerSec;
+        if (ev.savedPath) item.savedPath = ev.savedPath;
+        if (ev.savedDir) item.savedDir = ev.savedDir;
+        if (ev.message) item.message = ev.message;
+      }
+
+      if (ev.status === "success" || ev.status === "error" || ev.status === "cancelled" || ev.status === "expired") {
+        delete nativeDownloadTasks[ev.taskId];
+        if (item) item.speedBytesPerSec = 0;
+        saveDownloadHistory();
+        if (ev.status === "success") {
+          showToast(ev.message || "下载完成");
+        } else if (ev.status === "error") {
+          showToast(ev.message || "下载失败");
+        }
+      }
+      updateDownloadBadges();
+      if (document.getElementById("downloadsModal")?.classList.contains("open")) {
+        renderDownloadQueue();
+      }
     };
 
     function startNativeDownload(m, retried = false) {
       const taskId = "dl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
       const isGallery = m.media_type === "gallery" && Array.isArray(m.images) && m.images.length > 0;
       const isAudio = m.media_type === "audio";
+      const mediaType = isAudio ? "audio" : (isGallery ? "gallery" : "video");
       const headers = m.play_headers || {};
       const rawUrl = String(m.raw_url || "");
       const directUrl = getDirectMediaUrl(m);
@@ -3325,6 +3782,26 @@
           ? "https://www.bilibili.com/"
           : "https://www.douyin.com/");
       nativeDownloadTasks[taskId] = { meta: m, retried };
+      downloadQueue.unshift({
+        taskId,
+        title: m.title || (isAudio ? "未命名音乐" : "未命名视频"),
+        author: m.author || "",
+        mediaType,
+        status: "queued",
+        progress: 0,
+        downloadedBytes: 0,
+        totalBytes: Number(m.file_size || 0),
+        speedBytesPerSec: 0,
+        savedPath: "",
+        savedDir: isAudio ? downloadSettings.audioDir : downloadSettings.videoDir,
+        message: "排队等待中...",
+        createdAt: Date.now(),
+        meta: m
+      });
+      if (downloadQueue.length > 60) downloadQueue = downloadQueue.slice(0, 60);
+      saveDownloadHistory();
+      updateDownloadBadges();
+      renderDownloadQueue();
       window.chrome.webview.postMessage(JSON.stringify({
         type: "downloadMedia",
         taskId,
@@ -3336,7 +3813,7 @@
         referer: headers.Referer || headers.referer || fallbackReferer,
         userAgent: headers["User-Agent"] || headers["user-agent"] || ""
       }));
-      showToast(isAudio ? "正在直连下载 MP3 到 下载\\Shuyin ..." : "正在直连下载到 下载\\Shuyin ...");
+      showToast(isAudio ? "已加入音乐下载队列（设置 → 下载管理查看进度）" : "已加入下载队列（设置 → 下载管理查看进度）");
     }
 
     function downloadMediaMeta(m) {
@@ -3599,6 +4076,8 @@
     function openSettings() {
       document.getElementById("drawerAccountSub").textContent = state.user ? `@${state.user.username} ›` : "未登录 ›";
       document.getElementById("drawerCacheSub").textContent = `${formatBytes(computeLocalCacheBytes())} ›`;
+      updateDownloadBadges();
+      requestDownloadSettingsFromHost();
       initCloseToTraySetting();
       document.getElementById("settingsDrawer").classList.add("open");
     }
@@ -4158,6 +4637,9 @@
     updateUserUI();
     updateGateKeyUI();
     initCloseToTraySetting();
+    syncDownloadSettingsUI();
+    updateDownloadBadges();
+    requestDownloadSettingsFromHost();
     initMusicAudioEvents();
     checkVersionUpdateNotice();
     checkAppUpdate(false);

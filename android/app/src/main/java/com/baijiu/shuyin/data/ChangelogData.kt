@@ -11,6 +11,17 @@ data class ChangelogRelease(
 object ChangelogData {
     val releases: List<ChangelogRelease> = listOf(
         ChangelogRelease(
+            versionName = "2.3.0",
+            versionCode = 19,
+            date = "2026-12-26",
+            title = "自定义下载路径、下载队列与进度条、电脑端一键打开文件夹",
+            highlights = listOf(
+                "设置中新增「下载管理」，支持分别设置视频与音频的下载保存位置（内置常用目录快捷切换 + 自定义文件夹选择器 + 一键恢复默认）",
+                "全新下载队列：支持多任务排队与实时进度条、已下载大小、下载速度显示，支持取消、重试、删除与打开已完成文件",
+                "电脑版「鼠音电脑版.exe」支持原生文件夹选择、流式下载进度与取消，并可在应用内一键打开视频/音频下载所在文件夹（完成记录支持在资源管理器中高亮定位文件）"
+            )
+        ),
+        ChangelogRelease(
             versionName = "2.2.0",
             versionCode = 18,
             date = "2026-12-25",

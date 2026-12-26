@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -22,6 +23,7 @@ namespace ShuyinDesktop
         static void Main()
         {
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+            ServicePointManager.DefaultConnectionLimit = 12;
             bool createdNew;
             _singleInstanceMutex = new Mutex(true, "ShuyinDesktop_SingleInstance_Mutex", out createdNew);
             if (!createdNew)
@@ -42,7 +44,14 @@ namespace ShuyinDesktop
         private readonly WebView2 _webView;
         private readonly NotifyIcon _trayIcon;
         private readonly ToolStripMenuItem _trayToggleItem;
+        private readonly SemaphoreSlim _downloadSemaphore = new SemaphoreSlim(2, 2);
+        private readonly ConcurrentDictionary<string, CancellationTokenSource> _downloadCts = new ConcurrentDictionary<string, CancellationTokenSource>();
+        private readonly string _settingsFilePath;
+        private readonly string _defaultDownloadDir;
+
         private bool _closeToTray = true;
+        private string _videoDownloadDir;
+        private string _audioDownloadDir;
         private bool _forceExit = false;
         private bool _hasShownTrayBalloon = false;
 
@@ -52,6 +61,21 @@ namespace ShuyinDesktop
 
         public MainForm()
         {
+            _defaultDownloadDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Downloads",
+                "Shuyin"
+            );
+            string localDataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ShuyinDesktop"
+            );
+            Directory.CreateDirectory(localDataDir);
+            _settingsFilePath = Path.Combine(localDataDir, "settings.json");
+            _videoDownloadDir = _defaultDownloadDir;
+            _audioDownloadDir = _defaultDownloadDir;
+            LoadDesktopSettings();
+
             Text = "鼠音";
             Width = 1160;
             Height = 760;
@@ -79,6 +103,9 @@ namespace ShuyinDesktop
             openItem.Font = new Font(openItem.Font, FontStyle.Bold);
             openItem.Click += (s, e) => RestoreFromTray();
 
+            var openVideoDirItem = new ToolStripMenuItem("打开视频下载文件夹");
+            openVideoDirItem.Click += (s, e) => OpenFolderOrSelectFile(_videoDownloadDir, "");
+
             _trayToggleItem = new ToolStripMenuItem("关闭窗口后留在系统托盘")
             {
                 CheckOnClick = true,
@@ -87,6 +114,7 @@ namespace ShuyinDesktop
             _trayToggleItem.Click += (s, e) =>
             {
                 _closeToTray = _trayToggleItem.Checked;
+                SaveDesktopSettings();
                 SyncSettingToWeb();
             };
 
@@ -99,6 +127,7 @@ namespace ShuyinDesktop
             };
 
             menu.Items.Add(openItem);
+            menu.Items.Add(openVideoDirItem);
             menu.Items.Add(_trayToggleItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
@@ -123,9 +152,56 @@ namespace ShuyinDesktop
             FormClosing += OnFormClosingHandler;
             FormClosed += (s, e) =>
             {
+                foreach (var kv in _downloadCts)
+                {
+                    try { kv.Value.Cancel(); } catch { }
+                }
                 _trayIcon.Visible = false;
                 _trayIcon.Dispose();
             };
+        }
+
+        private void LoadDesktopSettings()
+        {
+            try
+            {
+                if (!File.Exists(_settingsFilePath)) return;
+                string raw = File.ReadAllText(_settingsFilePath);
+                var jss = new JavaScriptSerializer();
+                var dict = jss.Deserialize<Dictionary<string, object>>(raw);
+                if (dict == null) return;
+                if (dict.ContainsKey("closeToTray"))
+                {
+                    _closeToTray = Convert.ToBoolean(dict["closeToTray"]);
+                }
+                if (dict.ContainsKey("videoDownloadDir"))
+                {
+                    string v = Convert.ToString(dict["videoDownloadDir"]);
+                    if (!string.IsNullOrWhiteSpace(v)) _videoDownloadDir = v.Trim();
+                }
+                if (dict.ContainsKey("audioDownloadDir"))
+                {
+                    string a = Convert.ToString(dict["audioDownloadDir"]);
+                    if (!string.IsNullOrWhiteSpace(a)) _audioDownloadDir = a.Trim();
+                }
+            }
+            catch { }
+        }
+
+        private void SaveDesktopSettings()
+        {
+            try
+            {
+                var jss = new JavaScriptSerializer();
+                var dict = new Dictionary<string, object>
+                {
+                    { "closeToTray", _closeToTray },
+                    { "videoDownloadDir", _videoDownloadDir },
+                    { "audioDownloadDir", _audioDownloadDir }
+                };
+                File.WriteAllText(_settingsFilePath, jss.Serialize(dict));
+            }
+            catch { }
         }
 
         private async System.Threading.Tasks.Task InitWebViewAsync()
@@ -152,7 +228,12 @@ namespace ShuyinDesktop
                 _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
                 _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
 
-                // 监听网页消息（系统托盘设置、原生 CDN 直链下载等）
+                _webView.CoreWebView2.NavigationCompleted += (s, args) =>
+                {
+                    SyncDownloadSettingsToWeb();
+                };
+
+                // 监听网页消息（系统托盘、下载路径设置、打开文件夹、原生 CDN 流式下载队列等）
                 _webView.CoreWebView2.WebMessageReceived += (s, args) =>
                 {
                     try
@@ -168,10 +249,47 @@ namespace ShuyinDesktop
                             bool enabled = msg.ContainsKey("enabled") && Convert.ToBoolean(msg["enabled"]);
                             _closeToTray = enabled;
                             _trayToggleItem.Checked = enabled;
+                            SaveDesktopSettings();
+                        }
+                        else if (type == "getDownloadSettings")
+                        {
+                            SyncDownloadSettingsToWeb();
+                        }
+                        else if (type == "pickDownloadDir")
+                        {
+                            string target = msg.ContainsKey("target") ? Convert.ToString(msg["target"]) : "video";
+                            PickDownloadFolder(target);
+                        }
+                        else if (type == "resetDownloadDir")
+                        {
+                            string target = msg.ContainsKey("target") ? Convert.ToString(msg["target"]) : "video";
+                            if (target == "audio") _audioDownloadDir = _defaultDownloadDir;
+                            else _videoDownloadDir = _defaultDownloadDir;
+                            SaveDesktopSettings();
+                            SyncDownloadSettingsToWeb();
+                        }
+                        else if (type == "openDownloadDir")
+                        {
+                            string target = msg.ContainsKey("target") ? Convert.ToString(msg["target"]) : "video";
+                            string specificPath = msg.ContainsKey("path") ? Convert.ToString(msg["path"]) : "";
+                            string fallbackDir = (target == "audio") ? _audioDownloadDir : _videoDownloadDir;
+                            OpenFolderOrSelectFile(fallbackDir, specificPath);
                         }
                         else if (type == "downloadMedia")
                         {
                             HandleNativeDownloadRequest(msg);
+                        }
+                        else if (type == "cancelDownload")
+                        {
+                            string taskId = msg.ContainsKey("taskId") ? Convert.ToString(msg["taskId"]) : "";
+                            if (!string.IsNullOrEmpty(taskId))
+                            {
+                                CancellationTokenSource cts;
+                                if (_downloadCts.TryGetValue(taskId, out cts))
+                                {
+                                    try { cts.Cancel(); } catch { }
+                                }
+                            }
                         }
                     }
                     catch { }
@@ -229,6 +347,62 @@ namespace ShuyinDesktop
             }
         }
 
+        private void PickDownloadFolder(string target)
+        {
+            BeginInvoke((Action)(() =>
+            {
+                try
+                {
+                    string curDir = (target == "audio") ? _audioDownloadDir : _videoDownloadDir;
+                    using (var dlg = new FolderBrowserDialog())
+                    {
+                        dlg.Description = (target == "audio") ? "选择音频下载保存文件夹" : "选择视频下载保存文件夹";
+                        dlg.ShowNewFolderButton = true;
+                        if (!string.IsNullOrWhiteSpace(curDir) && Directory.Exists(curDir))
+                        {
+                            dlg.SelectedPath = curDir;
+                        }
+                        if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                        {
+                            if (target == "audio") _audioDownloadDir = dlg.SelectedPath;
+                            else _videoDownloadDir = dlg.SelectedPath;
+                            SaveDesktopSettings();
+                            SyncDownloadSettingsToWeb();
+                        }
+                    }
+                }
+                catch { }
+            }));
+        }
+
+        private void OpenFolderOrSelectFile(string fallbackDir, string specificPath)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(specificPath) && File.Exists(specificPath))
+                {
+                    Process.Start("explorer.exe", "/select,\"" + specificPath + "\"");
+                    return;
+                }
+                if (!string.IsNullOrWhiteSpace(specificPath) && Directory.Exists(specificPath))
+                {
+                    Process.Start("explorer.exe", "\"" + specificPath + "\"");
+                    return;
+                }
+                string dir = string.IsNullOrWhiteSpace(fallbackDir) ? _defaultDownloadDir : fallbackDir;
+                Directory.CreateDirectory(dir);
+                Process.Start("explorer.exe", "\"" + dir + "\"");
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    MessageBox.Show("无法打开文件夹：" + ex.Message, "鼠音", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                catch { }
+            }
+        }
+
         private void SyncSettingToWeb()
         {
             try
@@ -244,7 +418,46 @@ namespace ShuyinDesktop
             catch { }
         }
 
-        private void NotifyWebDownloadResult(string taskId, string status, string message, string savedPath)
+        private void SyncDownloadSettingsToWeb()
+        {
+            try
+            {
+                var jss = new JavaScriptSerializer();
+                var payload = new Dictionary<string, object>
+                {
+                    { "videoDir", _videoDownloadDir ?? _defaultDownloadDir },
+                    { "audioDir", _audioDownloadDir ?? _defaultDownloadDir },
+                    { "defaultDir", _defaultDownloadDir }
+                };
+                string jsonStr = jss.Serialize(payload);
+                BeginInvoke((Action)(() =>
+                {
+                    try
+                    {
+                        if (_webView != null && _webView.CoreWebView2 != null)
+                        {
+                            _webView.CoreWebView2.ExecuteScriptAsync(
+                                "if(typeof window.onNativeDownloadSettings==='function') window.onNativeDownloadSettings(" + jsonStr + ");"
+                            );
+                        }
+                    }
+                    catch { }
+                }));
+            }
+            catch { }
+        }
+
+        private void NotifyWebDownloadEvent(
+            string taskId,
+            string status,
+            string message,
+            string savedPath,
+            string savedDir,
+            double progress,
+            long downloadedBytes,
+            long totalBytes,
+            long speedBytesPerSec
+        )
         {
             try
             {
@@ -254,7 +467,12 @@ namespace ShuyinDesktop
                     { "taskId", taskId ?? "" },
                     { "status", status ?? "" },
                     { "message", message ?? "" },
-                    { "savedPath", savedPath ?? "" }
+                    { "savedPath", savedPath ?? "" },
+                    { "savedDir", savedDir ?? "" },
+                    { "progress", progress },
+                    { "downloadedBytes", downloadedBytes },
+                    { "totalBytes", totalBytes },
+                    { "speedBytesPerSec", speedBytesPerSec }
                 };
                 string jsonStr = jss.Serialize(payload);
                 BeginInvoke((Action)(() =>
@@ -286,8 +504,23 @@ namespace ShuyinDesktop
             return string.IsNullOrEmpty(name) ? "shuyin_media" : name;
         }
 
-        private static void DownloadFileFromCdn(string url, string destPath, string userAgent, string referer)
+        private void DownloadSingleFileWithProgress(
+            string taskId,
+            string url,
+            string destPath,
+            string savedDir,
+            string userAgent,
+            string referer,
+            bool rejectHtml,
+            CancellationToken ct
+        )
         {
+            string partPath = destPath + ".part";
+            if (File.Exists(partPath))
+            {
+                try { File.Delete(partPath); } catch { }
+            }
+
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "GET";
             req.Timeout = 120000;
@@ -300,22 +533,71 @@ namespace ShuyinDesktop
             {
                 req.Referer = referer;
             }
+
+            using (ct.Register(() => { try { req.Abort(); } catch { } }))
             using (var resp = (HttpWebResponse)req.GetResponse())
-            using (var stream = resp.GetResponseStream())
-            using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write))
             {
-                byte[] buf = new byte[32768];
-                int read;
-                while ((read = stream.Read(buf, 0, buf.Length)) > 0)
+                if (rejectHtml)
                 {
-                    fs.Write(buf, 0, read);
+                    string ctype = (resp.ContentType ?? "").ToLowerInvariant();
+                    string finalPath = resp.ResponseUri != null ? resp.ResponseUri.AbsolutePath : "";
+                    if (ctype.Contains("text/html") || finalPath.Contains("/404"))
+                    {
+                        throw new InvalidOperationException("该歌曲为 VIP 或版权受限曲目，无法直接下载");
+                    }
                 }
+
+                long total = resp.ContentLength > 0 ? resp.ContentLength : 0;
+                long downloaded = 0;
+                var sw = Stopwatch.StartNew();
+                long lastMs = 0;
+                long lastBytes = 0;
+
+                NotifyWebDownloadEvent(taskId, "downloading", "", "", savedDir, total > 0 ? 0 : -1, 0, total, 0);
+
+                using (var stream = resp.GetResponseStream())
+                using (var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write))
+                {
+                    byte[] buf = new byte[32768];
+                    int read;
+                    while ((read = stream.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        fs.Write(buf, 0, read);
+                        downloaded += read;
+                        long nowMs = sw.ElapsedMilliseconds;
+                        if (nowMs - lastMs >= 200)
+                        {
+                            long dt = Math.Max(1, nowMs - lastMs);
+                            long speed = lastMs == 0 ? 0 : ((downloaded - lastBytes) * 1000L / dt);
+                            lastMs = nowMs;
+                            lastBytes = downloaded;
+                            double prog = total > 0 ? Math.Min(0.999, (double)downloaded / total) : -1;
+                            NotifyWebDownloadEvent(taskId, "downloading", "", "", savedDir, prog, downloaded, total, speed);
+                        }
+                    }
+                }
+
+                if (File.Exists(destPath)) File.Delete(destPath);
+                File.Move(partPath, destPath);
+                NotifyWebDownloadEvent(
+                    taskId,
+                    "downloading",
+                    "",
+                    destPath,
+                    savedDir,
+                    1.0,
+                    downloaded,
+                    Math.Max(total, downloaded),
+                    0
+                );
             }
         }
 
         private void HandleNativeDownloadRequest(Dictionary<string, object> msg)
         {
             string taskId = msg.ContainsKey("taskId") ? Convert.ToString(msg["taskId"]) : "";
+            if (string.IsNullOrEmpty(taskId)) return;
             string title = msg.ContainsKey("title") ? Convert.ToString(msg["title"]) : "shuyin_media";
             string url = msg.ContainsKey("url") ? Convert.ToString(msg["url"]) : "";
             string referer = msg.ContainsKey("referer") ? Convert.ToString(msg["referer"]) : "https://www.douyin.com/";
@@ -332,15 +614,22 @@ namespace ShuyinDesktop
                 }
             }
 
-            Task.Run(() =>
+            var cts = new CancellationTokenSource();
+            _downloadCts[taskId] = cts;
+            string targetDir = isAudio ? _audioDownloadDir : _videoDownloadDir;
+            NotifyWebDownloadEvent(taskId, "queued", "排队等待中...", "", targetDir, 0, 0, 0, 0);
+
+            Task.Run(async () =>
             {
+                bool acquired = false;
+                string activePart = "";
                 try
                 {
-                    string dlRoot = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                        "Downloads",
-                        "Shuyin"
-                    );
+                    await _downloadSemaphore.WaitAsync(cts.Token);
+                    acquired = true;
+                    cts.Token.ThrowIfCancellationRequested();
+
+                    string dlRoot = string.IsNullOrWhiteSpace(targetDir) ? _defaultDownloadDir : targetDir;
                     Directory.CreateDirectory(dlRoot);
                     string safe = SanitizeFileName(title);
                     string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
@@ -350,81 +639,118 @@ namespace ShuyinDesktop
                         string firstPath = "";
                         for (int i = 0; i < images.Count; i++)
                         {
+                            cts.Token.ThrowIfCancellationRequested();
                             string dest = Path.Combine(dlRoot, safe + "_" + stamp + "_" + (i + 1) + ".jpg");
+                            activePart = dest + ".part";
                             if (i == 0) firstPath = dest;
-                            DownloadFileFromCdn(images[i], dest, ua, referer);
+                            DownloadSingleFileWithProgress(taskId, images[i], dest, dlRoot, ua, referer, false, cts.Token);
+                            NotifyWebDownloadEvent(
+                                taskId,
+                                "downloading",
+                                "正在保存第 " + (i + 1) + " / " + images.Count + " 张图片",
+                                firstPath,
+                                dlRoot,
+                                (double)(i + 1) / images.Count,
+                                i + 1,
+                                images.Count,
+                                0
+                            );
                         }
-                        NotifyWebDownloadResult(taskId, "success", "已保存 " + images.Count + " 张图片到 下载\\Shuyin", firstPath);
+                        NotifyWebDownloadEvent(
+                            taskId,
+                            "success",
+                            "已保存 " + images.Count + " 张图片",
+                            firstPath,
+                            dlRoot,
+                            1.0,
+                            images.Count,
+                            images.Count,
+                            0
+                        );
                     }
                     else if (isAudio)
                     {
                         if (string.IsNullOrEmpty(url))
                         {
-                            NotifyWebDownloadResult(taskId, "error", "音乐直链为空", "");
+                            NotifyWebDownloadEvent(taskId, "error", "音乐直链为空", "", dlRoot, 0, 0, 0, 0);
                             return;
                         }
                         string dest = Path.Combine(dlRoot, safe + "_" + stamp + ".mp3");
+                        activePart = dest + ".part";
                         string audioRef = string.IsNullOrEmpty(referer) ? "https://music.163.com/" : referer;
-                        var req = (HttpWebRequest)WebRequest.Create(url);
-                        req.Method = "GET";
-                        req.Timeout = 120000;
-                        req.ReadWriteTimeout = 120000;
-                        req.AllowAutoRedirect = true;
-                        req.UserAgent = string.IsNullOrEmpty(ua)
-                            ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                            : ua;
-                        req.Referer = audioRef;
-                        using (var resp = (HttpWebResponse)req.GetResponse())
-                        {
-                            string ctype = (resp.ContentType ?? "").ToLowerInvariant();
-                            string finalPath = resp.ResponseUri != null ? resp.ResponseUri.AbsolutePath : "";
-                            if (ctype.Contains("text/html") || finalPath.Contains("/404"))
-                            {
-                                NotifyWebDownloadResult(taskId, "error", "该歌曲为 VIP 或版权受限曲目，无法直接下载", "");
-                                return;
-                            }
-                            using (var stream = resp.GetResponseStream())
-                            using (var fs = new FileStream(dest, FileMode.Create, FileAccess.Write))
-                            {
-                                byte[] buf = new byte[32768];
-                                int read;
-                                while ((read = stream.Read(buf, 0, buf.Length)) > 0)
-                                {
-                                    fs.Write(buf, 0, read);
-                                }
-                            }
-                        }
-                        NotifyWebDownloadResult(taskId, "success", "已保存音乐到 下载\\Shuyin\\" + Path.GetFileName(dest), dest);
+                        DownloadSingleFileWithProgress(taskId, url, dest, dlRoot, ua, audioRef, true, cts.Token);
+                        long fsize = File.Exists(dest) ? new FileInfo(dest).Length : 0;
+                        NotifyWebDownloadEvent(taskId, "success", "已保存 " + Path.GetFileName(dest), dest, dlRoot, 1.0, fsize, fsize, 0);
                     }
                     else
                     {
                         if (string.IsNullOrEmpty(url))
                         {
-                            NotifyWebDownloadResult(taskId, "error", "直链为空", "");
+                            NotifyWebDownloadEvent(taskId, "error", "直链为空", "", dlRoot, 0, 0, 0, 0);
                             return;
                         }
                         string dest = Path.Combine(dlRoot, safe + "_" + stamp + ".mp4");
-                        DownloadFileFromCdn(url, dest, ua, referer);
-                        NotifyWebDownloadResult(taskId, "success", "已保存到 下载\\Shuyin\\" + Path.GetFileName(dest), dest);
+                        activePart = dest + ".part";
+                        DownloadSingleFileWithProgress(taskId, url, dest, dlRoot, ua, referer, false, cts.Token);
+                        long fsize = File.Exists(dest) ? new FileInfo(dest).Length : 0;
+                        NotifyWebDownloadEvent(taskId, "success", "已保存 " + Path.GetFileName(dest), dest, dlRoot, 1.0, fsize, fsize, 0);
                     }
+                }
+                catch (OperationCanceledException)
+                {
+                    if (!string.IsNullOrEmpty(activePart) && File.Exists(activePart))
+                    {
+                        try { File.Delete(activePart); } catch { }
+                    }
+                    NotifyWebDownloadEvent(taskId, "cancelled", "已取消", "", targetDir, 0, 0, 0, 0);
                 }
                 catch (WebException wex)
                 {
+                    if (!string.IsNullOrEmpty(activePart) && File.Exists(activePart))
+                    {
+                        try { File.Delete(activePart); } catch { }
+                    }
+                    if (cts.IsCancellationRequested || wex.Status == WebExceptionStatus.RequestCanceled)
+                    {
+                        NotifyWebDownloadEvent(taskId, "cancelled", "已取消", "", targetDir, 0, 0, 0, 0);
+                        return;
+                    }
                     int code = 0;
                     var httpResp = wex.Response as HttpWebResponse;
                     if (httpResp != null) code = (int)httpResp.StatusCode;
                     if (code == 403 || code == 410 || code == 404)
                     {
-                        NotifyWebDownloadResult(taskId, "expired", "直链已过期(" + code + ")", "");
+                        NotifyWebDownloadEvent(taskId, "expired", "直链已过期(" + code + ")", "", targetDir, 0, 0, 0, 0);
                     }
                     else
                     {
-                        NotifyWebDownloadResult(taskId, "error", "下载失败：" + wex.Message, "");
+                        NotifyWebDownloadEvent(taskId, "error", "下载失败：" + wex.Message, "", targetDir, 0, 0, 0, 0);
                     }
                 }
                 catch (Exception ex)
                 {
-                    NotifyWebDownloadResult(taskId, "error", "下载失败：" + ex.Message, "");
+                    if (!string.IsNullOrEmpty(activePart) && File.Exists(activePart))
+                    {
+                        try { File.Delete(activePart); } catch { }
+                    }
+                    if (cts.IsCancellationRequested)
+                    {
+                        NotifyWebDownloadEvent(taskId, "cancelled", "已取消", "", targetDir, 0, 0, 0, 0);
+                    }
+                    else
+                    {
+                        NotifyWebDownloadEvent(taskId, "error", "下载失败：" + ex.Message, "", targetDir, 0, 0, 0, 0);
+                    }
+                }
+                finally
+                {
+                    if (acquired)
+                    {
+                        try { _downloadSemaphore.Release(); } catch { }
+                    }
+                    CancellationTokenSource removed;
+                    _downloadCts.TryRemove(taskId, out removed);
+                    try { cts.Dispose(); } catch { }
                 }
             });
         }
